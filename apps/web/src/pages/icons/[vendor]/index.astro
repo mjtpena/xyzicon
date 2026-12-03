@@ -18,13 +18,14 @@ const { vendor } = Astro.props;
 const meta = VENDOR_META[vendor];
 const vendorIcons = ICON_CATALOG.filter((i) => i.vendor === vendor);
 const count = vendorIcons.length;
+const origin = (Astro.site ?? new URL('https://xyzicon.com')).origin;
 
 const jsonLd = [
   {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
     name: `${meta.label} Architecture Icons`,
-    url: `https://xyzicon.com/icons/${vendor}`,
+    url: `${origin}/icons/${vendor}`,
     description: meta.description,
     numberOfItems: count,
   },
@@ -32,12 +33,12 @@ const jsonLd = [
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
     itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://xyzicon.com/' },
+      { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
       {
         '@type': 'ListItem',
         position: 2,
         name: `${meta.short} Icons`,
-        item: `https://xyzicon.com/icons/${vendor}`,
+        item: `${origin}/icons/${vendor}`,
       },
     ],
   },
@@ -75,6 +76,7 @@ const jsonLd = [
       </a>
     </div>
 
+    <!-- Pages through every icon of this vendor, 96 at a time ("Load more" / "Show all") -->
     <IconExplorer client:load initialVendor={vendor} limit={96} />
 
     <!-- Static SSR directory index for search engine crawlers and quick browsing -->
