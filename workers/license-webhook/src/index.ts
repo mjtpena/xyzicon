@@ -42,6 +42,7 @@ export interface Env {
   RESEND_FROM?: string;
   APP_BASE_URL?: string;
   ALLOWED_ORIGINS?: string;
+  SUPPORT_EMAIL?: string;
   XYZICON_LICENSE_KID?: string;
   LEMONSQUEEZY_WEBHOOK_SECRET?: string;
   LEMONSQUEEZY_PRODUCT_ID?: string;
@@ -250,7 +251,8 @@ async function sendLicenseEmail(
   const unlockUrl = `${baseUrl}/studio#activate=${encodeURIComponent(licenseKey)}`;
   const intro = opts.recovery
     ? '<p>You asked us to resend your XYZ Architect Pro license. Click below to unlock Pro in this browser:</p>'
-    : '<p>Thank you for supporting xyzicon.com. Click below to unlock all Pro exporters (.pptx, .webm, .gif, 4K PNG, SVG, .drawio, .excalidraw) and all 24 blueprints immediately:</p>';
+    : '<p>Thank you for supporting xyzicon.com. Click below to unlock all Pro exports (.pptx, .webm, .gif, 4K PNG, SVG, .drawio, .excalidraw) and every Pro blueprint immediately:</p>';
+  const supportEmail = env.SUPPORT_EMAIL || 'support@xyzicon.com';
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -260,6 +262,7 @@ async function sendLicenseEmail(
     body: JSON.stringify({
       from: env.RESEND_FROM || 'XYZ Architecture Studio <licenses@xyzicon.com>',
       to: [email],
+      reply_to: supportEmail,
       subject: opts.recovery
         ? 'Your XYZ Architect Pro License Key (resent)'
         : 'Your XYZ Architect Pro License Key (1-Click Unlock)',
@@ -270,7 +273,8 @@ async function sendLicenseEmail(
           <p><a href="${unlockUrl}" style="display:inline-block;background:#38BDF8;color:#090B10;padding:12px 20px;border-radius:8px;font-weight:700;text-decoration:none;">Unlock XYZ Architect Pro →</a></p>
           <p style="margin-top:20px;font-size:12px;color:#64748B;">Or paste your offline Ed25519 license key manually at ${baseUrl}/pricing:</p>
           <pre style="background:#0F172A;color:#E2E8F0;padding:12px;border-radius:8px;word-break:break-all;font-size:11px;">${licenseKey}</pre>
-          <p style="margin-top:20px;font-size:12px;color:#64748B;">Lost this email later? Request it again from ${baseUrl}/pricing.</p>
+          <p style="margin-top:20px;font-size:12px;color:#64748B;">Your license is for one person on any of their devices and includes commercial use and future updates (<a href="${baseUrl}/terms">terms</a>). Not happy? Reply within 14 days for a full refund (<a href="${baseUrl}/refunds">refund policy</a>).</p>
+          <p style="font-size:12px;color:#64748B;">Lost this email later? Request it again at ${baseUrl}/pricing, or reply to this message to reach ${supportEmail}.</p>
         </div>
       `,
     }),

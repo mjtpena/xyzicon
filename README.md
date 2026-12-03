@@ -71,20 +71,21 @@ Add to your `mcpServers.json` (Claude Desktop, Cursor, or Antigravity):
 
 Set `XYZICON_BASE_URL` if testing against a local or staging web instance.
 
-## Pro Licensing (Offline Ed25519)
+## Selling Pro: launch checklist
 
-Generate a production Ed25519 keypair:
+Checkout is a Stripe Payment Link. The Cloudflare Worker in `workers/license-webhook` mints an offline Ed25519 key when Stripe reports a payment and emails it with Resend; the site verifies keys in the browser. CI refuses to deploy `main` without a checkout URL and a non-dev public key (`scripts/check-release-config.mjs`).
 
-```bash
-pnpm run mint:license -- --init
-```
+1. **Keys.** `pnpm run mint:license -- --init` prints a keypair. Store the private key only in the worker (`wrangler secret put XYZICON_LICENSE_PRIVATE_KEY`) and a password manager; put the public key in the GitHub variable `PUBLIC_LICENSE_PUBKEY`.
+2. **Email.** Verify `xyzicon.com` in Resend (SPF/DKIM), make sure `support@xyzicon.com` receives mail, then `wrangler secret put RESEND_API_KEY`.
+3. **Worker.** In `workers/license-webhook`: `npx wrangler deploy`. The `LICENSE_KV` namespace id is already in `wrangler.toml`.
+4. **Stripe webhook.** Add an endpoint `https://<worker>/webhook/stripe` for `checkout.session.completed` and `charge.refunded`, then `wrangler secret put STRIPE_WEBHOOK_SECRET` with its signing secret.
+5. **Stripe Payment Link.** Set *After payment → Redirect* to `https://xyzicon.com/thanks`, turn on email receipts (Settings → Customer emails), and require the customer's email.
+6. **GitHub variables.** `PUBLIC_CHECKOUT_URL` (the Payment Link), `PUBLIC_LICENSE_PUBKEY`, and `PUBLIC_LICENSE_API_URL` (the worker URL, enables "Resend my key" and refund revocation). Re-run the deploy workflow.
+7. **Test purchase.** In Stripe test mode (or a live purchase you refund), check the email arrives, the unlock link activates Pro, `/pricing` → "Resend my key" works, and a full refund revokes the key within a day.
 
-- Set `PUBLIC_LICENSE_PUBKEY`, `PUBLIC_CHECKOUT_URL` and `PUBLIC_LICENSE_API_URL` (the deployed worker's URL, e.g. `https://xyzicon-license-webhook.<account>.workers.dev`) in GitHub Actions repository variables for `apps/web`.
-- Set `XYZICON_LICENSE_PRIVATE_KEY`, `LEMONSQUEEZY_WEBHOOK_SECRET`, `STRIPE_WEBHOOK_SECRET`, and `RESEND_API_KEY` via `wrangler secret put` in `workers/license-webhook`.
-- Create the KV namespace (`npx wrangler kv namespace create LICENSE_KV`) and paste its id into `workers/license-webhook/wrangler.toml`.
-- Enable webhook events: Lemon Squeezy `order_created` + `order_refunded`; Stripe `checkout.session.completed` + `charge.refunded`.
+Lemon Squeezy is also supported (`/webhook/lemonsqueezy`, events `order_created` + `order_refunded`, secret `LEMONSQUEEZY_WEBHOOK_SECRET`). Run `pnpm run test:worker` for the worker's unit tests. To hand-mint a customer key: `XYZICON_LICENSE_PRIVATE_KEY=... PUBLIC_LICENSE_PUBKEY=... pnpm run mint:license -- --email buyer@example.com`.
 
-The worker also serves `POST /resend` (lost-key recovery, used by the form on `/pricing`) and `GET /revocations` (SHA-256 fingerprints of fully refunded keys). The web app checks that list at most once a day and keeps working offline if the worker is unreachable. Run `pnpm run test:worker` for the worker's unit tests.
+Commercial details (seller, ABN, refund window, support address, price) live in `apps/web/src/lib/site.ts` and feed `/pricing`, `/terms`, `/privacy`, `/refunds` and `/thanks`.
 
 ## License & Disclaimer
 
@@ -92,5 +93,5 @@ This project is licensed under the MIT License. See [LICENSE](LICENSE) for detai
 
 ## Contact
 
-Michael John Peña — michael.pena@playtimesolutions.com.au
+Support: support@xyzicon.com • Operated by Datachain Consulting Pty Ltd (ABN 31 639 915 781), Sydney, Australia
 Project Link: [https://github.com/mjtpena/xyzicon](https://github.com/mjtpena/xyzicon)

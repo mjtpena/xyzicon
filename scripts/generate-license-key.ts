@@ -3,7 +3,8 @@
  * XYZICON Pro License Key Generator (Ed25519)
  *
  * Usage:
- *   pnpm mint:license -- --email architect@acme.com
+ *   XYZICON_LICENSE_PRIVATE_KEY=... PUBLIC_LICENSE_PUBKEY=... pnpm mint:license -- --email architect@acme.com
+ *   pnpm mint:license -- --email dev@example.com --dev   (dev key; only `pnpm dev` builds accept it)
  *   pnpm mint:license -- --init   (prints a fresh production Ed25519 keypair)
  */
 
@@ -21,11 +22,13 @@ export interface LicensePayload {
   kid?: string;
 }
 
-function resolveSigningKey(override?: string): string {
+function resolveSigningKey(override?: string, allowDevKey = false): string {
   const key = override || process.env.XYZICON_LICENSE_PRIVATE_KEY;
   if (key) return key;
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('XYZICON_LICENSE_PRIVATE_KEY is required in production.');
+  if (!allowDevKey || process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'XYZICON_LICENSE_PRIVATE_KEY is not set. Set it to mint a real customer key, or pass --dev for a key that only dev builds accept.'
+    );
   }
   return DEFAULT_DEV_PRIV_PKCS8;
 }
@@ -33,7 +36,8 @@ function resolveSigningKey(override?: string): string {
 export function mintLicenseKey(
   email: string,
   privPkcs8Base64Url?: string,
-  kid = process.env.XYZICON_LICENSE_KID || 'v1'
+  kid = process.env.XYZICON_LICENSE_KID || 'v1',
+  allowDevKey = false
 ): string {
   const normalized = email.trim().toLowerCase();
   if (!EMAIL_RE.test(normalized)) {
@@ -47,7 +51,7 @@ export function mintLicenseKey(
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const privKey = crypto.createPrivateKey({
-    key: Buffer.from(resolveSigningKey(privPkcs8Base64Url), 'base64url'),
+    key: Buffer.from(resolveSigningKey(privPkcs8Base64Url, allowDevKey), 'base64url'),
     format: 'der',
     type: 'pkcs8',
   });
@@ -110,8 +114,10 @@ if (process.argv[1]?.endsWith('generate-license-key.ts')) {
   } else {
     const emailIdx = args.indexOf('--email');
     const email = emailIdx >= 0 && args[emailIdx + 1] ? args[emailIdx + 1] : 'architect@enterprise.com';
-    const key = mintLicenseKey(email);
+    const dev = args.includes('--dev');
+    const key = mintLicenseKey(email, undefined, undefined, dev);
     const check = verifyLicenseKeyNode(key);
+    if (dev) console.log('NOTE: signed with the committed DEV key; only `pnpm dev` builds accept it.');
     console.log('Minted XYZ Architect Pro License Key:');
     console.log(key);
     console.log('Verified:', check);

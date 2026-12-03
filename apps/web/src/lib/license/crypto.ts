@@ -1,3 +1,5 @@
+import { SITE } from '../site';
+
 export interface VerifiedLicense {
   key: string;
   email: string;
@@ -13,9 +15,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Development-only fallback public key (never used in production builds)
 const DEV_FALLBACK_PUBLIC_KEY_B64URL = 'hLtDjWpI60ln26RPQq9xWOATZwRaCDQ-Z_ffQZHGkxI';
 
+// Production builds must set PUBLIC_CHECKOUT_URL (CI fails without it, see scripts/check-release-config.mjs).
+// Without it the buy buttons point back to the pricing page instead of a dead checkout link.
 export const CHECKOUT_URL: string =
-  (typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_CHECKOUT_URL) ||
-  'https://xyzicon.lemonsqueezy.com/checkout/buy/xyz-architect-pro';
+  (typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_CHECKOUT_URL) || '/pricing';
 
 export const IS_CHECKOUT_CONFIGURED: boolean = Boolean(
   typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_CHECKOUT_URL
@@ -104,7 +107,7 @@ export async function isLicenseRevoked(key: string): Promise<boolean> {
  */
 export async function requestLicenseResend(email: string): Promise<{ ok: boolean; message: string }> {
   if (!LICENSE_API_URL) {
-    return { ok: false, message: 'Self-service recovery is not configured. Please contact support.' };
+    return { ok: false, message: `Self-service recovery isn't available right now. Email ${SITE.supportEmail} and we'll resend your key.` };
   }
   try {
     const res = await fetch(`${LICENSE_API_URL}/resend`, {

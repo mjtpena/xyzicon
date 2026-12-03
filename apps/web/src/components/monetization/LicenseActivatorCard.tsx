@@ -12,6 +12,7 @@ import {
   verifyProLicenseKey,
   type VerifiedLicense,
 } from '../../lib/license/crypto';
+import { SITE, SUPPORT_MAILTO } from '../../lib/site';
 
 export const LicenseActivatorCard: React.FC = () => {
   const [license, setLicense] = useState<VerifiedLicense | null>(null);
@@ -188,7 +189,11 @@ export const LicenseActivatorCard: React.FC = () => {
           </form>
         ) : (
           <p className="text-xs text-slate-400">
-            Search your inbox for “XYZ Architect Pro License Key”, or reply to your order receipt and we'll resend it.
+            Search your inbox for “XYZ Architect Pro License Key”, or email{' '}
+            <a className="text-sky-300 underline" href={SUPPORT_MAILTO}>
+              {SITE.supportEmail}
+            </a>{' '}
+            from your purchase address and we'll resend it.
           </p>
         )}
         {recoverResult && (

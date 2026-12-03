@@ -1,0 +1,96 @@
+---
+import LegalLayout from '../layouts/LegalLayout.astro';
+import { SITE, SUPPORT_MAILTO } from '../lib/site';
+
+const { seller } = SITE;
+---
+
+<LegalLayout
+  title="Terms of Sale & License"
+  description="Terms for using xyzicon.com and buying an XYZ Architect Pro license: what the license covers, payment, delivery, refunds and liability."
+  canonicalPath="/terms"
+>
+  <p>
+    These terms apply when you use {SITE.domain} (the “Site”), including XYZ Architecture Studio, and when you buy an
+    <strong>XYZ Architect Pro</strong> license. The Site is operated by <strong>{seller.legalName}</strong> (ABN {seller.abn}),
+    {seller.city}, {seller.state}, {seller.country} (“we”, “us”). By using the Site or buying a license you agree to these terms.
+  </p>
+
+  <h2>1. Free features</h2>
+  <p>
+    The icon directory, the Studio editor, importers, share links, free blueprints and the free exports are provided at no
+    charge. We may change or discontinue free features at any time.
+  </p>
+
+  <h2>2. XYZ Architect Pro license</h2>
+  <p>
+    XYZ Architect Pro is a one-time purchase of <strong>USD ${SITE.proPriceUsd}</strong> (plus any applicable tax shown at checkout).
+    It unlocks the Pro exports and Pro blueprints described on the <a href="/pricing">pricing page</a>.
+  </p>
+  <ul>
+    <li><strong>One person.</strong> A license is for one individual. You may use it on any devices and browsers you personally use.</li>
+    <li><strong>Commercial use.</strong> You may use everything you create or export with Pro for any purpose, including commercial projects, client work, proposals and presentations.</li>
+    <li><strong>Updates.</strong> Future updates to Pro features are included at no extra charge for as long as we offer XYZ Architect Pro. We don’t promise any particular future feature.</li>
+    <li><strong>No sharing.</strong> Don’t share, publish, resell or transfer your license key, or let other people use it. Teams need one license per person.</li>
+  </ul>
+  <p>
+    The Site’s source code is published under the MIT License, and nothing in these terms limits your rights under that
+    license. A Pro license is a license to use the Pro features of the official Site and its license keys.
+  </p>
+
+  <h2>3. Payment and delivery</h2>
+  <p>
+    Payments are processed by Stripe. We never see or store your card details. After payment we email your license key and a
+    one-click unlock link to the email address you used at checkout, normally within a few minutes. Your license is stored in
+    your browser; open the unlock link or paste the key on each device you use. If the email doesn’t arrive, use
+    “Resend my key” on the <a href="/pricing#activate">pricing page</a> or email <a href={SUPPORT_MAILTO}>{SITE.supportEmail}</a>.
+  </p>
+
+  <h2>4. Refunds</h2>
+  <p>
+    If you’re not happy, email <a href={SUPPORT_MAILTO}>{SITE.supportEmail}</a> within <strong>{SITE.refundDays} days</strong> of purchase
+    for a full refund, no questions asked. When a purchase is fully refunded, its license key stops working. See the
+    <a href="/refunds">Refund Policy</a>. Nothing in these terms excludes rights you have under the Australian Consumer Law or
+    other consumer laws that can’t be excluded.
+  </p>
+
+  <h2>5. Third-party icons and trademarks</h2>
+  <p>
+    Cloud and product icons are trademarks of their respective owners (for example Amazon, Microsoft and Google) and are
+    provided for architecture diagramming. Using them in your work is subject to each owner’s icon and trademark guidelines.
+    A Pro license does not grant any rights in third-party trademarks.
+  </p>
+
+  <h2>6. Acceptable use</h2>
+  <p>
+    Don’t use the Site to break the law, infringe others’ rights, attack or overload our services, or try to generate,
+    forge or redistribute license keys.
+  </p>
+
+  <h2>7. Availability and warranties</h2>
+  <p>
+    We work to keep the Site and its exports working well, but the Site is provided “as is”. To the extent permitted by law
+    we exclude all warranties not stated in these terms. Your consumer guarantees under the Australian Consumer Law still
+    apply, including your right to a remedy if the product has a major failure.
+  </p>
+
+  <h2>8. Liability</h2>
+  <p>
+    To the extent permitted by law, our total liability to you for any claim relating to the Site or a Pro license is limited
+    to the amount you paid us for the license, and we are not liable for indirect or consequential loss, such as lost profits
+    or lost data. Where the law allows us to limit our liability for a failure to comply with a consumer guarantee, our
+    liability is limited to supplying the service again or refunding what you paid.
+  </p>
+
+  <h2>9. Changes and governing law</h2>
+  <p>
+    We may update these terms; the version in force when you bought your license continues to apply to that purchase. These
+    terms are governed by the laws of {seller.state}, {seller.country}, and the courts of {seller.state} have non-exclusive
+    jurisdiction.
+  </p>
+
+  <h2>10. Contact</h2>
+  <p>
+    {seller.legalName}, {seller.city}, {seller.country} — <a href={SUPPORT_MAILTO}>{SITE.supportEmail}</a>
+  </p>
+</LegalLayout>

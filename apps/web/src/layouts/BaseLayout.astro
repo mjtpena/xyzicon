@@ -1,5 +1,7 @@
 ---
 import '../styles/global.css';
+import { BLUEPRINTS } from '../data/blueprints';
+import { SITE, SUPPORT_MAILTO } from '../lib/site';
 
 interface Props {
   title: string;
@@ -147,7 +149,7 @@ const navLinks = [
 
     {!fullScreen && (
       <footer class="mt-20 border-t border-white/8 bg-[#0B0E14] py-12 text-sm text-slate-400">
-        <div class="mx-auto grid max-w-7xl gap-8 px-4 sm:grid-cols-4 sm:px-6">
+        <div class="mx-auto grid max-w-7xl gap-8 px-4 sm:grid-cols-5 sm:px-6">
           <div class="sm:col-span-2">
             <div class="mb-2 flex items-center gap-2 font-mono text-sm font-bold text-white">
               <span class="flex h-6 w-6 items-center justify-center rounded bg-sky-400/15 text-xs text-sky-400 ring-1 ring-sky-400/30">
@@ -173,14 +175,24 @@ const navLinks = [
             <div class="mb-2 font-mono text-xs font-semibold uppercase text-slate-300">Product</div>
             <ul class="space-y-1.5 text-xs">
               <li><a href="/studio" class="hover:text-white">XYZ Studio</a></li>
-              <li><a href="/blueprints" class="hover:text-white">24 Reference Blueprints</a></li>
-              <li><a href="/pricing" class="hover:text-white">$49 Architect Pro</a></li>
+              <li><a href="/blueprints" class="hover:text-white">{BLUEPRINTS.length} Reference Blueprints</a></li>
+              <li><a href="/pricing" class="hover:text-white">${SITE.proPriceUsd} Architect Pro</a></li>
               <li><a href="/#mcp" class="hover:text-white">@xyzicon/mcp Server</a></li>
+            </ul>
+          </div>
+          <div>
+            <div class="mb-2 font-mono text-xs font-semibold uppercase text-slate-300">Support &amp; Legal</div>
+            <ul class="space-y-1.5 text-xs">
+              <li><a href={SUPPORT_MAILTO} class="hover:text-white">{SITE.supportEmail}</a></li>
+              <li><a href="/pricing#activate" class="hover:text-white">Activate or resend a license</a></li>
+              <li><a href="/terms" class="hover:text-white">Terms of Sale &amp; License</a></li>
+              <li><a href="/privacy" class="hover:text-white">Privacy Policy</a></li>
+              <li><a href="/refunds" class="hover:text-white">Refund Policy</a></li>
             </ul>
           </div>
         </div>
         <div class="mx-auto mt-10 max-w-7xl border-t border-white/8 px-4 pt-6 font-mono text-[11px] text-slate-500 sm:px-6">
-          © {new Date().getFullYear()} xyzicon.com • 100% Client-Side Spatial Engine • Zero Telemetry
+          © {new Date().getFullYear()} {SITE.seller.legalName} (ABN {SITE.seller.abn}) • xyzicon.com • Runs in your browser • No analytics or tracking cookies
         </div>
       </footer>
     )}

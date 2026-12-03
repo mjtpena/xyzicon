@@ -8,6 +8,8 @@ import {
   verifyProLicenseKey,
   type VerifiedLicense,
 } from '../../lib/license/crypto';
+import { BLUEPRINTS } from '../../data/blueprints';
+import { SITE } from '../../lib/site';
 import { useFocusTrap } from '../common/useFocusTrap';
 
 interface UpgradeModalProps {
@@ -18,11 +20,11 @@ interface UpgradeModalProps {
 }
 
 const PRO_PERKS = [
-  '1080p Animated Flow Video at up to 60fps (.webm) & Looping .gif for PowerPoint, Keynote & LinkedIn',
-  'Watermark-Free 4K Isometric 3D PNG & Crisp Vector SVG (Dark, Light & Transparent)',
-  'Editable Native PowerPoint (.pptx), Draw.io (.drawio) & Excalidraw (.excalidraw) Exports',
-  'All 24 Production Reference Blueprints unlocked for 1-click cloning & white-label export',
-  'Instant Tax Invoice / Receipt for Corporate Expense Cards — $49 One-Time, No Subscription',
+  '1080p animated flow video (.webm, up to 60fps) & looping .gif for PowerPoint, Keynote & LinkedIn',
+  'Watermark-free PNG up to 4K and vector SVG, 2D or 3D isometric, with transparent backgrounds',
+  'Editable PowerPoint (.pptx), draw.io (.drawio) & Excalidraw (.excalidraw) exports',
+  `All ${BLUEPRINTS.length} production reference blueprints, ready to customize`,
+  `$${SITE.proPriceUsd} one-time, no subscription, ${SITE.refundDays}-day money-back guarantee`,
 ];
 
 export const UpgradeModal: React.FC<UpgradeModalProps> = ({
@@ -110,7 +112,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
               : 'Turn Cloud Specs into Animated Executive Slides'}
           </h2>
           <p className="mt-1 text-sm text-slate-400">
-            Pay once, use forever. Zero subscriptions — built to expense on a corporate card in 30 seconds.
+            Pay once, keep it forever, including future updates. Emailed receipt for expensing.
           </p>
         </div>
 
@@ -132,7 +134,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
               </div>
               <div className="mt-0.5 flex items-center gap-1.5 text-xs text-emerald-300">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Instant tax invoice • Offline Ed25519 license key
+                Key emailed in minutes • {SITE.refundDays}-day refund
               </div>
             </div>
             <a
@@ -145,6 +147,13 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
               <ExternalLink className="h-4 w-4" />
             </a>
           </div>
+          <p className="-mt-2 text-[11px] text-slate-400">
+            Secure checkout by Stripe. By purchasing you agree to the{' '}
+            <a href="/terms" target="_blank" className="underline hover:text-slate-200">
+              Terms of Sale &amp; License
+            </a>
+            .
+          </p>
 
           <div className="border-t border-white/8 pt-4">
             <label
