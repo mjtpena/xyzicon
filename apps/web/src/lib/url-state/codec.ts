@@ -132,6 +132,32 @@ export function encodeDiagramToHash(graph: DiagramGraph): string {
   return `#d=${compressed}`;
 }
 
+/**
+ * Validates and sanitises an untrusted diagram object (URL payload, opened .xyz.json file,
+ * localStorage autosave). Returns null when the value is not a diagram at all.
+ */
+export function sanitizeDiagramGraph(raw: unknown): DiagramGraph | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as Partial<DiagramGraph>;
+  if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) return null;
+
+  const groups = sanitizeGroups(parsed.groups);
+  const validGroupIds = new Set(groups.map((g) => g.id));
+  const nodes = sanitizeNodes(parsed.nodes, validGroupIds);
+  const edges = sanitizeEdges(parsed.edges);
+
+  return {
+    title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : 'Untitled Architecture',
+    theme: parsed.theme === 'executive-light' ? 'executive-light' : 'executive-dark',
+    view: parsed.view === '2d' ? '2d' : 'isometric',
+    direction: parsed.direction === 'TB' ? 'TB' : 'LR',
+    animate: parsed.animate !== false,
+    groups,
+    nodes,
+    edges,
+  };
+}
+
 export function decodeDiagramFromHash(hash: string): DiagramGraph | null {
   try {
     const clean = hash.replace(/^#/, '');
@@ -140,24 +166,7 @@ export function decodeDiagramFromHash(hash: string): DiagramGraph | null {
     if (!payload) return null;
     const json = LZString.decompressFromEncodedURIComponent(payload);
     if (!json) return null;
-    const parsed = JSON.parse(json) as Partial<DiagramGraph>;
-    if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) return null;
-
-    const groups = sanitizeGroups(parsed.groups);
-    const validGroupIds = new Set(groups.map((g) => g.id));
-    const nodes = sanitizeNodes(parsed.nodes, validGroupIds);
-    const edges = sanitizeEdges(parsed.edges);
-
-    return {
-      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : 'Untitled Architecture',
-      theme: parsed.theme === 'executive-light' ? 'executive-light' : 'executive-dark',
-      view: parsed.view === '2d' ? '2d' : 'isometric',
-      direction: parsed.direction === 'TB' ? 'TB' : 'LR',
-      animate: parsed.animate !== false,
-      groups,
-      nodes,
-      edges,
-    };
+    return sanitizeDiagramGraph(JSON.parse(json));
   } catch {
     return null;
   }
