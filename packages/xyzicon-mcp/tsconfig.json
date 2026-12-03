@@ -1,15 +1,19 @@
 {
+  // Type-check only: esbuild (scripts/build.mjs) produces dist/. Bundler resolution lets tsc follow the
+  // extensionless imports in the reused apps/web/src modules.
   "compilerOptions": {
     "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "outDir": "./dist",
-    "rootDir": "./src",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "types": ["node"],
+    "noEmit": true,
     "strict": true,
     "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
-    "skipLibCheck": true,
-    "declaration": true
+    "isolatedModules": true,
+    "skipLibCheck": true
   },
   "include": ["src/**/*"]
 }

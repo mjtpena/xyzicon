@@ -83,8 +83,11 @@ importers:
   packages/xyzicon-mcp:
     dependencies:
       '@modelcontextprotocol/sdk':
-        specifier: ^1.10.2
+        specifier: ^1.17.0
         version: 1.32.2(zod@3.25.76)
+      elkjs:
+        specifier: ^0.9.3
+        version: 0.9.3
       lz-string:
         specifier: ^1.5.0
         version: 1.5.0
@@ -98,6 +101,9 @@ importers:
       '@types/node':
         specifier: ^22.13.4
         version: 22.20.7
+      esbuild:
+        specifier: ^0.25.0
+        version: 0.25.12
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
