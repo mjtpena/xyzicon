@@ -13,7 +13,9 @@ import {
 import { VENDOR_META } from '../web.js';
 import { ToolError } from './errors.js';
 
-export const VENDOR_IDS = ['aws', 'azure', 'gcp', 'k8s', 'entra', 'ai', 'generic'] as const;
+import { VENDOR_IDS } from '../../../../apps/web/src/lib/catalog/types';
+
+export { VENDOR_IDS };
 
 function formatIcon(entry: IconEntry) {
   return {

@@ -33,7 +33,8 @@ import {
 } from 'lucide-react';
 import { BLUEPRINTS, getBlueprintBySlug } from '../../data/blueprints';
 import { resolveIconSlug, searchIcons, type IconEntry } from '../../lib/catalog';
-import { importIacToDiagram } from '../../lib/dsl/iac-importer';
+import { importIacToDiagram, type IacFormat } from '../../lib/dsl/iac-importer';
+import { serializeMermaid } from '../../lib/dsl/mermaid-export';
 import { parseXyzDsl, serializeXyzDsl } from '../../lib/dsl/parser';
 import { generateDrawioXml } from '../../lib/exporters/drawio';
 import { generateExcalidrawJson } from '../../lib/exporters/excalidraw';
@@ -88,6 +89,13 @@ import { useFocusTrap } from '../common/useFocusTrap';
 import { LicenseActivatorCard } from '../monetization/LicenseActivatorCard';
 import { UpgradeModal } from '../monetization/UpgradeModal';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
+import {
+  defaultExportSettings,
+  ExportDialog,
+  exportNeedsPro,
+  type MediaExportFormat,
+  type MediaExportSettings,
+} from './ExportDialog';
 
 type LeftTab = 'icons' | 'dsl' | 'iac' | 'blueprints';
 type Selection = { kind: 'node' | 'edge' | 'group'; id: string } | null;
@@ -97,6 +105,28 @@ const AUTOSAVE_KEY = 'xyzicon:studio:autosave:v1';
 const AUTOSAVE_DELAY_MS = 600;
 const TEXT_COMMIT_DELAY_MS = 600;
 const MAX_OPEN_FILE_BYTES = 5 * 1024 * 1024;
+
+const IAC_FORMATS: Array<[IacFormat | 'auto', string]> = [
+  ['auto', 'Auto-detect'],
+  ['terraform', 'Terraform'],
+  ['bicep', 'Bicep'],
+  ['docker-compose', 'Docker Compose'],
+  ['mermaid', 'Mermaid'],
+];
+
+/** File extensions the Studio can open, mapped to how they're read. */
+function fileKind(name: string): 'diagram' | 'dsl' | IacFormat | null {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.json')) return 'diagram';
+  if (lower.endsWith('.xyz') || lower.endsWith('.xyz.txt')) return 'dsl';
+  if (lower.endsWith('.tf')) return 'terraform';
+  if (lower.endsWith('.bicep')) return 'bicep';
+  if (lower.endsWith('.yml') || lower.endsWith('.yaml')) return 'docker-compose';
+  if (lower.endsWith('.mmd') || lower.endsWith('.mermaid')) return 'mermaid';
+  return null;
+}
+
+const OPEN_FILE_ACCEPT = '.json,.xyz.json,.xyz,.tf,.bicep,.yml,.yaml,.mmd,.mermaid,application/json';
 const GROUP_SWATCHES = ['#38BDF8', '#34D399', '#F59E0B', '#FB7185', '#A78BFA', '#94A3B8'];
 const SPEED_MIN = 0.25;
 const SPEED_MAX = 3;
@@ -212,6 +242,7 @@ export const StudioApp: React.FC = () => {
 
   const [dslText, setDslText] = useState(() => serializeXyzDsl(DEFAULT_DIAGRAM));
   const [dslErrors, setDslErrors] = useState<string[]>([]);
+  const [dslWarnings, setDslWarnings] = useState<string[]>([]);
   const [iacText, setIacText] = useState(SAMPLE_TERRAFORM);
   const [leftTab, setLeftTab] = useState<LeftTab>('icons');
   const [iconQuery, setIconQuery] = useState('');
@@ -223,6 +254,9 @@ export const StudioApp: React.FC = () => {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [exportProgress, setExportProgress] = useState<{ label: string; pct: number } | null>(null);
+  const [exportDialog, setExportDialog] = useState<MediaExportSettings | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const [iacFormat, setIacFormat] = useState<IacFormat | 'auto'>('auto');
   const [toast, setToast] = useState<ToastState>(null);
   const [dockOpen, setDockOpen] = useState(() => !isNarrowViewport());
   const [fitSignal, setFitSignal] = useState(0);
@@ -630,6 +664,37 @@ export const StudioApp: React.FC = () => {
         flash(`${file.name} is too large to be a diagram (max 5 MB)`, 'error');
         return;
       }
+      const kind = fileKind(file.name);
+      if (kind === null) {
+        flash(`${file.name}: unsupported file type. Open .xyz.json, .xyz, .tf, .bicep, .yml or .mmd`, 'error');
+        return;
+      }
+      if (kind === 'dsl') {
+        const { graph: parsedDsl, errors } = parseXyzDsl(await file.text());
+        if (errors.length > 0 || parsedDsl.nodes.length === 0) {
+          flash(`${file.name}: ${errors[0] ?? 'no nodes found in DSL'}`, 'error');
+          return;
+        }
+        await loadGraph(parsedDsl, { record: true, forceLayout: true });
+        flash(`Opened ${file.name}`);
+        return;
+      }
+      if (kind !== 'diagram') {
+        const text = await file.text();
+        try {
+          const { graph: imported } = importIacToDiagram(text, kind);
+          if (imported.nodes.length === 0) {
+            flash(`${file.name}: no resources detected`, 'error');
+            return;
+          }
+          await loadGraph(imported, { record: true, forceLayout: true });
+          setIacText(text);
+          flash(`Imported ${imported.nodes.length} resources from ${file.name}`);
+        } catch (err) {
+          flash(`Import failed: ${errorMessage(err)}`, 'error');
+        }
+        return;
+      }
       let parsed: unknown;
       try {
         parsed = JSON.parse(await file.text());
@@ -677,7 +742,7 @@ export const StudioApp: React.FC = () => {
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [exportMenuOpen, moreMenuOpen]);
 
-  const modalOpen = upgradeModal.open || licenseManagerOpen || helpOpen;
+  const modalOpen = upgradeModal.open || licenseManagerOpen || helpOpen || !!exportDialog;
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -804,8 +869,9 @@ export const StudioApp: React.FC = () => {
 
   const handleDslChange = (next: string) => {
     setDslText(next);
-    const { graph: parsed, errors } = parseXyzDsl(next);
+    const { graph: parsed, errors, warnings } = parseXyzDsl(next);
     setDslErrors(errors);
+    setDslWarnings(warnings);
     if (parsed.nodes.length === 0) return;
     const { graph: merged, needsLayout } = mergeDslEdit(graphRef.current, parsed);
     const seq = ++dslLayoutSeqRef.current;
@@ -889,7 +955,7 @@ export const StudioApp: React.FC = () => {
 
   const handleImportIac = async () => {
     try {
-      const { format, graph: imported } = importIacToDiagram(iacText);
+      const { format, graph: imported } = importIacToDiagram(iacText, iacFormat === 'auto' ? undefined : iacFormat);
       if (imported.nodes.length === 0) {
         flash('No resources detected — paste Terraform, Bicep, Docker Compose, or Mermaid', 'error');
         return;
@@ -934,6 +1000,77 @@ export const StudioApp: React.FC = () => {
     });
   };
 
+  const openExportDialog = (format: MediaExportFormat) => {
+    setExportMenuOpen(false);
+    setExportDialog(defaultExportSettings(format, graph, !!license));
+  };
+
+  const runMediaExport = async (settings: MediaExportSettings) => {
+    setExportDialog(null);
+    if (exportNeedsPro(settings) && !license) {
+      setUpgradeModal({ open: true, feature: settings.format === 'png' ? 'High-resolution & 3D PNG' : `${settings.format.toUpperCase()} export` });
+      return;
+    }
+    const g: DiagramGraph = { ...graph, view: settings.view };
+    const base = `${slugName}-${settings.view === 'isometric' ? '3d' : '2d'}`;
+    const controller = new AbortController();
+    try {
+      if (settings.format === 'png') {
+        const blob = await exportDiagramPng(g, {
+          scale: settings.scale,
+          background: settings.background,
+          watermark: !license,
+          includeTitle: settings.includeTitle,
+        });
+        triggerDownload(blob, `${base}${settings.scale === 3 ? '-4k' : ''}.png`);
+        flash(`Exported ${settings.scale === 3 ? '4K ' : ''}PNG`);
+      } else if (settings.format === 'svg') {
+        const svg = await renderDiagramToSvg(g, {
+          background: settings.background,
+          watermark: false,
+          includeTitle: settings.includeTitle,
+        });
+        downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), `${base}.svg`);
+        flash('Exported vector SVG');
+      } else if (settings.format === 'webm') {
+        exportAbortRef.current = controller;
+        const label = `Recording ${settings.fps}fps WebM (${settings.durationSec}s)…`;
+        setExportProgress({ label, pct: 0 });
+        const blob = await exportAnimatedWebm(
+          g,
+          { fps: settings.fps, durationSec: settings.durationSec, width: 1920, height: 1080, includeTitle: settings.includeTitle, signal: controller.signal },
+          (pct) => setExportProgress({ label, pct })
+        );
+        triggerDownload(blob, `${base}-animated.webm`);
+        flash(`Exported 1080p ${settings.fps}fps .webm video`);
+      } else {
+        exportAbortRef.current = controller;
+        const label = 'Encoding looping .gif…';
+        setExportProgress({ label, pct: 0 });
+        const blob = await exportAnimatedGif(
+          g,
+          { fps: 15, durationSec: settings.durationSec, width: 960, height: 540, includeTitle: settings.includeTitle, signal: controller.signal },
+          (pct) => setExportProgress({ label, pct })
+        );
+        triggerDownload(blob, `${base}-loop.gif`);
+        flash('Exported looping .gif');
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') flash('Export cancelled');
+      else flash(`Export error: ${errorMessage(err)}`, 'error');
+    } finally {
+      exportAbortRef.current = null;
+      setExportProgress(null);
+    }
+  };
+
+  const exportText = (kind: 'dsl' | 'mermaid') => {
+    setExportMenuOpen(false);
+    const text = kind === 'dsl' ? serializeXyzDsl(graph) : serializeMermaid(graph);
+    downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${slugName}.${kind === 'dsl' ? 'xyz' : 'mmd'}`);
+    flash(kind === 'dsl' ? 'Exported XYZ DSL (.xyz)' : 'Exported Mermaid flowchart (.mmd)');
+  };
+
   const onTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
     let nextIdx: number | null = null;
     if (e.key === 'ArrowRight') nextIdx = (idx + 1) % LEFT_TABS.length;
@@ -962,7 +1099,7 @@ export const StudioApp: React.FC = () => {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.xyz.json,application/json"
+        accept={OPEN_FILE_ACCEPT}
         className="hidden"
         aria-hidden="true"
         tabIndex={-1}
@@ -1277,26 +1414,93 @@ export const StudioApp: React.FC = () => {
                 className="absolute right-0 top-11 z-40 w-72 max-w-[calc(100vw-1rem)] rounded-xl border border-white/12 bg-[#121620] p-2 shadow-2xl"
               >
                 <div className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-slate-500">
-                  Free Tier Exports
+                  Images &amp; video
+                </div>
+                {(
+                  [
+                    ['png', 'PNG image…', license ? '4K · 3D' : 'FREE'],
+                    ['svg', 'Vector SVG…', 'PRO'],
+                    ['webm', 'Animated video (.webm)…', 'PRO'],
+                    ['gif', 'Looping GIF…', 'PRO'],
+                  ] as Array<[MediaExportFormat, string, string]>
+                ).map(([format, label, tag]) => (
+                  <button
+                    key={format}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openExportDialog(format)}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
+                  >
+                    <span className="flex items-center gap-2">
+                      {format === 'webm' ? <Film className="h-3.5 w-3.5 text-sky-400" /> : null}
+                      {label}
+                    </span>
+                    <span className={`font-mono text-[10px] ${tag === 'FREE' ? 'text-slate-400' : 'text-sky-300'}`}>
+                      {license && tag === 'PRO' ? '' : tag}
+                    </span>
+                  </button>
+                ))}
+
+                <div className="my-1.5 border-t border-white/8" />
+                <div className="flex items-center justify-between px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-sky-400">
+                  <span>Editable formats</span>
+                  {!license && <Lock className="h-3 w-3 text-amber-400" />}
                 </div>
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={async () => {
-                    setExportMenuOpen(false);
-                    try {
-                      const blob = await exportDiagramPng({ ...graph, view: '2d' }, { scale: 1, background: 'theme', watermark: true });
-                      triggerDownload(blob, `${slugName}-2d.png`);
-                      flash('Exported 2D PNG');
-                    } catch (err) {
-                      flash(`Export error: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
-                    }
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-white/8"
+                  onClick={() =>
+                    requirePro('Native PowerPoint Deck (.pptx)', async () => {
+                      const label = 'Building PowerPoint (.pptx)…';
+                      setExportProgress({ label, pct: 0 });
+                      await exportDiagramPptx(graph, {
+                        fileName: slugName,
+                        onProgress: (pct) => setExportProgress({ label, pct }),
+                      });
+                      setExportProgress(null);
+                      flash('Exported PowerPoint (.pptx)');
+                    })
+                  }
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
                 >
-                  <span>Standard 2D PNG (1x)</span>
-                  <span className="font-mono text-[10px] text-slate-500">FREE</span>
+                  <span>PowerPoint deck (.pptx)</span>
+                  <span className="font-mono text-[10px] text-sky-300">{license ? '2 slides' : 'PRO'}</span>
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() =>
+                    requirePro('Draw.io XML (.drawio)', async () => {
+                      const xml = await generateDrawioXml(graph);
+                      downloadBlob(new Blob([xml], { type: 'application/xml' }), `${slugName}.drawio`);
+                      flash('Exported draw.io (.drawio)');
+                    })
+                  }
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
+                >
+                  <span>draw.io (.drawio)</span>
+                  <span className="font-mono text-[10px] text-sky-300">{license ? '' : 'PRO'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() =>
+                    requirePro('Excalidraw JSON (.excalidraw)', async () => {
+                      const json = await generateExcalidrawJson(graph);
+                      downloadBlob(new Blob([json], { type: 'application/json' }), `${slugName}.excalidraw`);
+                      flash('Exported Excalidraw (.excalidraw)');
+                    })
+                  }
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
+                >
+                  <span>Excalidraw (.excalidraw)</span>
+                  <span className="font-mono text-[10px] text-sky-300">{license ? '' : 'PRO'}</span>
+                </button>
+
+                <div className="my-1.5 border-t border-white/8" />
+                <div className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                  Source (free)
+                </div>
                 <button
                   type="button"
                   role="menuitem"
@@ -1310,141 +1514,25 @@ export const StudioApp: React.FC = () => {
                   }}
                   className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-white/8"
                 >
-                  <span>Raw Diagram JSON (.xyz)</span>
-                  <span className="font-mono text-[10px] text-slate-500">FREE</span>
+                  <span>Diagram file (.xyz.json)</span>
+                  <span className="font-mono text-[10px] text-slate-400">re-openable</span>
                 </button>
-
-                <div className="my-1.5 border-t border-white/8" />
-                <div className="flex items-center justify-between px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-sky-400">
-                  <span>XYZ Architect Pro Exports</span>
-                  {!license && <Lock className="h-3 w-3 text-amber-400" />}
-                </div>
-
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() =>
-                    requirePro('1080p Animated Flow Video (.webm)', async () => {
-                      setExportProgress({ label: 'Recording 1080p WebM video…', pct: 0 });
-                      const blob = await exportAnimatedWebm(
-                        graph,
-                        { fps: 30, durationSec: 4, width: 1920, height: 1080 },
-                        (pct) => setExportProgress({ label: 'Recording 1080p WebM video…', pct })
-                      );
-                      triggerDownload(blob, `${slugName}-animated.webm`);
-                      setExportProgress(null);
-                      flash('Exported 1080p Animated .webm Video');
-                    })
-                  }
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
+                  onClick={() => exportText('dsl')}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-white/8"
                 >
-                  <span className="flex items-center gap-2">
-                    <Film className="h-3.5 w-3.5 text-sky-400" /> Animated Video (.webm 1080p)
-                  </span>
-                  <span className="font-mono text-[10px] text-sky-300">PRO</span>
+                  <span>XYZ DSL text (.xyz)</span>
                 </button>
-
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() =>
-                    requirePro('Looping Animated GIF', async () => {
-                      setExportProgress({ label: 'Encoding looping .gif…', pct: 0 });
-                      const blob = await exportAnimatedGif(
-                        graph,
-                        { fps: 15, durationSec: 3, width: 960, height: 540 },
-                        (pct) => setExportProgress({ label: 'Encoding looping .gif…', pct })
-                      );
-                      triggerDownload(blob, `${slugName}-loop.gif`);
-                      setExportProgress(null);
-                      flash('Exported Looping Animated .gif');
-                    })
-                  }
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
+                  onClick={() => exportText('mermaid')}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-white/8"
                 >
-                  <span>Looping Animated GIF (.gif)</span>
-                  <span className="font-mono text-[10px] text-sky-300">PRO</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() =>
-                    requirePro('4K Isometric PNG', async () => {
-                      const blob = await exportDiagramPng(graph, { scale: 3, background: 'theme', watermark: false });
-                      triggerDownload(blob, `${slugName}-4k-${graph.view}.png`);
-                      flash('Exported 4K Clean PNG');
-                    })
-                  }
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
-                >
-                  <span>4K Isometric PNG (Clean)</span>
-                  <span className="font-mono text-[10px] text-sky-300">PRO</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() =>
-                    requirePro('Clean Vector SVG', async () => {
-                      const svg = await renderDiagramToSvg(graph, { background: 'theme', watermark: false });
-                      downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), `${slugName}-${graph.view}.svg`);
-                      flash('Exported Crisp Vector SVG');
-                    })
-                  }
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
-                >
-                  <span>Crisp Vector SVG (.svg)</span>
-                  <span className="font-mono text-[10px] text-sky-300">PRO</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() =>
-                    requirePro('Native PowerPoint Deck (.pptx)', async () => {
-                      setExportProgress({ label: 'Building 2-slide PowerPoint (.pptx)…', pct: 45 });
-                      await exportDiagramPptx(graph);
-                      setExportProgress(null);
-                      flash('Exported Native PowerPoint (.pptx)');
-                    })
-                  }
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
-                >
-                  <span>PowerPoint Deck (.pptx)</span>
-                  <span className="font-mono text-[10px] text-emerald-300">2 SLIDES</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() =>
-                    requirePro('Draw.io XML (.drawio)', async () => {
-                      const xml = await generateDrawioXml(graph);
-                      downloadBlob(new Blob([xml], { type: 'application/xml' }), `${slugName}.drawio`);
-                      flash('Exported Native Draw.io (.drawio)');
-                    })
-                  }
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
-                >
-                  <span>Draw.io Editable (.drawio)</span>
-                  <span className="font-mono text-[10px] text-sky-300">PRO</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() =>
-                    requirePro('Excalidraw JSON (.excalidraw)', async () => {
-                      const json = await generateExcalidrawJson(graph);
-                      downloadBlob(new Blob([json], { type: 'application/json' }), `${slugName}.excalidraw`);
-                      flash('Exported Native Excalidraw (.excalidraw)');
-                    })
-                  }
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-100 hover:bg-sky-500/15"
-                >
-                  <span>Excalidraw v2 (.excalidraw)</span>
-                  <span className="font-mono text-[10px] text-sky-300">PRO</span>
+                  <span>Mermaid flowchart (.mmd)</span>
+                  <span className="font-mono text-[10px] text-slate-400">GitHub/Notion</span>
                 </button>
               </div>
             )}
@@ -1568,9 +1656,18 @@ export const StudioApp: React.FC = () => {
                       id="studio-dsl-errors"
                       className="rounded-lg border border-rose-400/30 bg-rose-500/10 p-2 font-mono text-[10px] text-rose-300"
                     >
-                      {dslErrors.slice(0, 3).map((err, i) => (
+                      {dslErrors.slice(0, 5).map((err, i) => (
                         <div key={i}>{err}</div>
                       ))}
+                      {dslErrors.length > 5 && <div>…and {dslErrors.length - 5} more</div>}
+                    </div>
+                  )}
+                  {dslWarnings.length > 0 && (
+                    <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 p-2 font-mono text-[10px] text-amber-200">
+                      {dslWarnings.slice(0, 5).map((warning, i) => (
+                        <div key={i}>{warning}</div>
+                      ))}
+                      {dslWarnings.length > 5 && <div>…and {dslWarnings.length - 5} more</div>}
                     </div>
                   )}
                 </div>
@@ -1584,6 +1681,20 @@ export const StudioApp: React.FC = () => {
                     <span className="text-slate-200">Docker Compose</span>, or{' '}
                     <span className="text-slate-200">Mermaid</span>. Auto-maps cloud services & runs ELK layout.
                   </p>
+                  <label className="flex items-center gap-2 text-xs text-slate-400">
+                    Format
+                    <select
+                      value={iacFormat}
+                      onChange={(e) => setIacFormat(e.target.value as IacFormat | 'auto')}
+                      className="flex-1 rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-xs text-slate-200 focus:border-sky-400 focus:outline-none"
+                    >
+                      {IAC_FORMATS.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <textarea
                     value={iacText}
                     onChange={(e) => setIacText(e.target.value)}
@@ -1592,6 +1703,13 @@ export const StudioApp: React.FC = () => {
                     aria-describedby="studio-iac-help"
                     className="min-h-[320px] flex-1 rounded-lg border border-white/10 bg-[#090B10] p-3 font-mono text-[11px] leading-relaxed text-emerald-100 focus:border-sky-400 focus:outline-none"
                   />
+                  <button
+                    type="button"
+                    onClick={openFilePicker}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:border-white/20 hover:text-white"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" /> Open .tf / .bicep / .yml / .mmd file…
+                  </button>
                   <button
                     type="button"
                     onClick={handleImportIac}
@@ -1696,7 +1814,7 @@ export const StudioApp: React.FC = () => {
 
           {dropActive && (
             <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-sky-400 bg-sky-500/10 text-sm font-semibold text-sky-200">
-              Drop .xyz.json to open
+              Drop a diagram (.xyz.json, .xyz) or IaC file (.tf, .bicep, .yml, .mmd)
             </div>
           )}
 
@@ -1714,6 +1832,15 @@ export const StudioApp: React.FC = () => {
                     style={{ width: `${exportProgress.pct}%` }}
                   />
                 </div>
+                {exportAbortRef.current && (
+                  <button
+                    type="button"
+                    onClick={() => exportAbortRef.current?.abort()}
+                    className="mt-3 w-full rounded-lg border border-white/10 py-1.5 text-xs text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
+                  >
+                    Cancel export
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -2177,6 +2304,17 @@ export const StudioApp: React.FC = () => {
       </div>
 
       {/* Upgrade Modal */}
+      {exportDialog && (
+        <ExportDialog
+          open
+          initial={exportDialog}
+          graph={graph}
+          isPro={!!license}
+          onClose={() => setExportDialog(null)}
+          onExport={(settings) => void runMediaExport(settings)}
+        />
+      )}
+
       <UpgradeModal
         open={upgradeModal.open}
         featureName={upgradeModal.feature}

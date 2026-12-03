@@ -98,11 +98,6 @@ export async function importIac(input: ImportIacInput) {
   };
 
   const warnings = iconWarnings(resolutions);
-  if (format === 'terraform' && graph.edges.length > 0 && graph.edges.every((e) => e.label !== 'ref')) {
-    warnings.push(
-      'No references between Terraform resources were found, so edges were inferred in declaration order and may not reflect real dependencies.'
-    );
-  }
   if (graph.nodes.length > 1 && graph.edges.length === 0) {
     warnings.push('No dependencies between resources were found; the diagram has no edges.');
   }

@@ -131,12 +131,13 @@ describe('get_icon_svg', () => {
 });
 
 describe('list_vendors', () => {
-  test('lists all seven vendors with counts that add up to the catalog size', async () => {
+  test('lists every vendor with counts that add up to the catalog size', async () => {
     const { json } = await call(client, 'list_vendors');
     assert.deepEqual(
       json.vendors.map((v) => v.id),
-      ['aws', 'azure', 'gcp', 'k8s', 'entra', 'ai', 'generic']
+      ['aws', 'azure', 'gcp', 'k8s', 'ai', 'entra', 'fabric', 'dynamics365', 'powerplatform', 'generic']
     );
+    assert.ok(json.vendors.find((v) => v.id === 'fabric').iconCount > 0);
     assert.equal(
       json.vendors.reduce((sum, v) => sum + v.iconCount, 0),
       json.totalIcons
@@ -257,12 +258,13 @@ describe('import_iac', () => {
     assert.match(json.dsl, /^title: Orders TF/);
   });
 
-  test('warns about unmapped resource types and inferred edges', async () => {
+  test('warns about unmapped resource types and never invents edges', async () => {
     const { json } = await call(client, 'import_iac', {
       source: 'resource "foo_quantum_flux" "x" {}\nresource "aws_lambda_function" "y" {}',
     });
     assert.ok(json.warnings.some((w) => /Unknown icon "foo quantum flux"/.test(w)), json.warnings.join('\n'));
-    assert.ok(json.warnings.some((w) => /inferred in declaration order/.test(w)));
+    assert.equal(json.edges.length, 0);
+    assert.ok(json.warnings.some((w) => /diagram has no edges/.test(w)));
   });
 
   test('imports Bicep, Docker Compose and Mermaid', async () => {
@@ -270,13 +272,13 @@ describe('import_iac', () => {
       source: `resource kv 'Microsoft.KeyVault/vaults@2023-07-01' = {\n  name: 'kv'\n}\nresource app 'Microsoft.Web/sites@2023-01-01' = {\n  properties: {\n    vault: kv.id\n  }\n}`,
     });
     assert.equal(bicep.json.format, 'bicep');
-    assert.deepEqual(bicep.json.edges, [{ source: 'app', target: 'kv', label: 'dependsOn' }]);
+    assert.deepEqual(bicep.json.edges, [{ source: 'app', target: 'kv' }]);
 
     const compose = await call(client, 'import_iac', {
       source: 'services:\n  web:\n    image: nginx:1.27\n    depends_on:\n      - db\n  db:\n    image: postgres:16\n',
     });
     assert.equal(compose.json.format, 'docker-compose');
-    assert.deepEqual(compose.json.edges, [{ source: 'web', target: 'db', label: 'TCP' }]);
+    assert.deepEqual(compose.json.edges, [{ source: 'web', target: 'db' }]);
 
     const mermaid = await call(client, 'import_iac', { source: 'flowchart TD\n  user[User] --> api[API Gateway]\n  api --> db[(Postgres)]' });
     assert.equal(mermaid.json.format, 'mermaid');

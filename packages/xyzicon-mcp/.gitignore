@@ -1,5 +1,5 @@
 node_modules/
 dist/
-# Legacy catalog copy still written by scripts/ingest-vendor-packs.ts; the server now bundles
-# apps/web/src/data/icons/catalog.json at build time instead.
+# Full catalog + core SVGs written by scripts/ingest-vendor-packs.ts (`pnpm run sync:icons`);
+# bundled into dist/ at build time.
 src/data/

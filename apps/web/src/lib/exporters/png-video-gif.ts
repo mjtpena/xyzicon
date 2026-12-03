@@ -9,7 +9,9 @@ import {
 import { NODE_HEIGHT, NODE_WIDTH } from '../layout/elk';
 import { PULSE_HEX, type DiagramGraph } from '../studio/types';
 import { sanitizeHexColor } from '../url-state/codec';
-import { computeDiagramBounds, downloadBlob, preloadGraphSvgs } from './svg';
+import { computeDiagramBounds, downloadBlob, pngExportSize, preloadGraphSvgs } from './svg';
+
+export { pngExportSize };
 
 function drawRoundRectPath(
   ctx: CanvasRenderingContext2D,
@@ -80,7 +82,7 @@ export function renderFrameToCanvas(
   graph: DiagramGraph,
   images: Map<string, HTMLImageElement>,
   pulsePhase: number,
-  options: { background?: 'theme' | 'transparent'; watermark?: boolean } = {}
+  options: { background?: 'theme' | 'transparent'; watermark?: boolean; includeTitle?: boolean } = {}
 ) {
   const bounds = computeDiagramBounds(graph);
   const isDark = graph.theme === 'executive-dark';
@@ -115,7 +117,7 @@ export function renderFrameToCanvas(
   ctx.scale(scale, scale);
 
   // Title
-  if (graph.title) {
+  if (options.includeTitle !== false && graph.title) {
     ctx.fillStyle = textPrimary;
     ctx.font = '700 18px Inter, system-ui, sans-serif';
     ctx.fillText(graph.title, bounds.minX + 24, bounds.minY + 34);
@@ -335,13 +337,18 @@ export function renderFrameToCanvas(
   }
 }
 
-export async function exportDiagramPng(
-  graph: DiagramGraph,
-  options: { scale?: number; background?: 'theme' | 'transparent'; watermark?: boolean } = {}
-): Promise<Blob> {
-  const scale = options.scale ?? 2;
-  const width = 1280 * scale;
-  const height = 720 * scale;
+export interface PngExportOptions {
+  /** Width multiplier of the 1280px base (1 = 1280px, 3 = 3840px "4K"). */
+  scale?: number;
+  background?: 'theme' | 'transparent';
+  watermark?: boolean;
+  includeTitle?: boolean;
+  /** 'fit' sizes the canvas to the diagram's aspect ratio; '16:9' keeps a slide-shaped canvas. */
+  aspect?: 'fit' | '16:9';
+}
+
+export async function exportDiagramPng(graph: DiagramGraph, options: PngExportOptions = {}): Promise<Blob> {
+  const { width, height } = pngExportSize(graph, options.scale ?? 2, options.aspect ?? 'fit');
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -368,9 +375,24 @@ function selectSupportedWebmMime(): string | null {
   return null;
 }
 
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export interface AnimatedExportOptions {
+  fps?: number;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  includeTitle?: boolean;
+  signal?: AbortSignal;
+}
+
 export async function exportAnimatedWebm(
   graph: DiagramGraph,
-  options: { fps?: number; durationSec?: number; width?: number; height?: number; background?: 'theme' | 'transparent' } = {},
+  options: AnimatedExportOptions & { background?: 'theme' | 'transparent' } = {},
   onProgress?: (pct: number) => void
 ): Promise<Blob> {
   const mimeType = selectSupportedWebmMime();
@@ -403,17 +425,25 @@ export async function exportAnimatedWebm(
 
   try {
     recorder.start();
-    const totalFrames = fps * durationSec;
+    const totalFrames = Math.round(fps * durationSec);
     const frameInterval = 1000 / fps;
+    // MediaRecorder timestamps frames by wall clock, so pace against an absolute schedule
+    // (not a fixed sleep per frame) to keep the video's real speed independent of render cost.
+    const start = performance.now();
 
     for (let f = 0; f < totalFrames; f++) {
+      if (options.signal?.aborted) {
+        recorder.stop();
+        throwIfAborted(options.signal);
+      }
       const phase = f / totalFrames;
       renderFrameToCanvas(ctx, width, height, { ...graph, animate: true }, images, phase, {
         background: options.background ?? 'theme',
         watermark: false,
+        includeTitle: options.includeTitle,
       });
       onProgress?.(Math.round(((f + 1) / totalFrames) * 100));
-      await new Promise((r) => setTimeout(r, frameInterval));
+      await sleep(Math.max(0, start + (f + 1) * frameInterval - performance.now()));
     }
 
     if (recorder.state !== 'inactive') {
@@ -427,7 +457,7 @@ export async function exportAnimatedWebm(
 
 export async function exportAnimatedGif(
   graph: DiagramGraph,
-  options: { fps?: number; durationSec?: number; width?: number; height?: number } = {},
+  options: AnimatedExportOptions = {},
   onProgress?: (pct: number) => void
 ): Promise<Blob> {
   const fps = options.fps ?? 15;
@@ -442,21 +472,39 @@ export async function exportAnimatedGif(
   const images = await preloadIconImages(graph);
 
   const gif = GIFEncoder();
-  const totalFrames = fps * durationSec;
+  const totalFrames = Math.round(fps * durationSec);
   const delayMs = Math.round(1000 / fps);
+  const frameOpts = { background: 'theme' as const, watermark: false, includeTitle: options.includeTitle };
+  const animated = { ...graph, animate: true };
+
+  // One global palette sampled from a few frames: quantizing every frame separately is slow and
+  // makes static areas shimmer as colours shift between frames.
+  const samplePhases = [0, 0.25, 0.5, 0.75];
+  const stride = 4; // sample every 4th pixel
+  const pixelsPerFrame = Math.ceil((width * height) / stride);
+  const sample = new Uint8ClampedArray(pixelsPerFrame * 4 * samplePhases.length);
+  let offset = 0;
+  for (const phase of samplePhases) {
+    renderFrameToCanvas(ctx, width, height, animated, images, phase, frameOpts);
+    const { data } = ctx.getImageData(0, 0, width, height);
+    for (let p = 0; p < width * height; p += stride) {
+      sample[offset++] = data[p * 4];
+      sample[offset++] = data[p * 4 + 1];
+      sample[offset++] = data[p * 4 + 2];
+      sample[offset++] = data[p * 4 + 3];
+    }
+  }
+  const palette = quantize(sample.subarray(0, offset), 256);
 
   for (let f = 0; f < totalFrames; f++) {
+    throwIfAborted(options.signal);
     const phase = f / totalFrames;
-    renderFrameToCanvas(ctx, width, height, { ...graph, animate: true }, images, phase, {
-      background: 'theme',
-      watermark: false,
-    });
+    renderFrameToCanvas(ctx, width, height, animated, images, phase, frameOpts);
     const { data } = ctx.getImageData(0, 0, width, height);
-    const palette = quantize(data, 256);
     const index = applyPalette(data, palette);
-    gif.writeFrame(index, width, height, { palette, delay: delayMs, repeat: 0 });
+    gif.writeFrame(index, width, height, f === 0 ? { palette, delay: delayMs, repeat: 0 } : { delay: delayMs });
     onProgress?.(Math.round(((f + 1) / totalFrames) * 100));
-    await new Promise((r) => setTimeout(r, 0));
+    await sleep(0);
   }
 
   gif.finish();

@@ -116,6 +116,16 @@ export function computeDiagramBounds(graph: DiagramGraph) {
   };
 }
 
+/** Canvas size for a PNG export: 1280px-based width, height from the diagram's shape (or 16:9). */
+export function pngExportSize(graph: DiagramGraph, scale = 2, aspect: 'fit' | '16:9' = 'fit') {
+  const width = Math.round(1280 * scale);
+  if (aspect === '16:9') return { width, height: Math.round(720 * scale) };
+  const bounds = computeDiagramBounds(graph);
+  // Padding mirrors renderFrameToCanvas (40px each side); clamp so extreme shapes stay usable.
+  const ratio = Math.min(1.6, Math.max(0.35, (bounds.height + 80) / (bounds.width + 80)));
+  return { width, height: Math.round(width * ratio) };
+}
+
 export async function renderDiagramToSvg(
   graph: DiagramGraph,
   options: SvgExportOptions = {}

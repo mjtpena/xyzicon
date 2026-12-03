@@ -1,6 +1,6 @@
 import MiniSearch from 'minisearch';
 import searchIndexData from '../../data/icons/search-index.json';
-import type { IconEntry, VendorId } from './types';
+import { VENDOR_IDS, type IconEntry, type VendorId } from './types';
 
 export * from './types';
 
@@ -114,36 +114,46 @@ export function getIconById(id: string): IconEntry | undefined {
   return byId.get(id) ?? byId.get(id.toLowerCase());
 }
 
+export type IconMatch = 'exact' | 'alias' | 'fuzzy' | 'unknown';
+
 /**
- * Resolves any exact id (`azure/cosmos-db`), short alias (`cosmosdb`, `s3`, `gke`),
- * or fuzzy term to a valid catalog IconEntry.
+ * Resolves an icon reference and reports how: `exact` id, `alias`/shorthand, `fuzzy` search hit, or
+ * `unknown` (fell back to `generic/client-web`). Parsers use the match kind to warn about typos.
  */
-export function resolveIconSlug(raw: string): IconEntry {
+export function resolveIconMatch(raw: string): { entry: IconEntry; match: IconMatch } {
   const clean = raw.trim().toLowerCase();
   const exact = byId.get(clean);
-  if (exact) return exact;
+  if (exact) return { entry: exact, match: 'exact' };
 
   // Handle common shorthand like azure/cosmos-db -> azure/azure-cosmos-db
   if (clean.includes('/')) {
     const [vendor, slug] = clean.split('/', 2);
     const prefixed = byId.get(`${vendor}/${vendor}-${slug}`);
-    if (prefixed) return prefixed;
+    if (prefixed) return { entry: prefixed, match: 'alias' };
     const aliasHit = byAlias.get(slug);
-    if (aliasHit && aliasHit.vendor === vendor) return aliasHit;
+    if (aliasHit && aliasHit.vendor === vendor) return { entry: aliasHit, match: 'alias' };
     const fuzzyVendor = searchIcons(slug.replace(/-/g, ' '), {
       vendor: vendor as VendorId,
       limit: 1,
     });
-    if (fuzzyVendor.length > 0) return fuzzyVendor[0];
+    if (fuzzyVendor.length > 0) return { entry: fuzzyVendor[0], match: 'fuzzy' };
   }
 
   const alias = byAlias.get(clean);
-  if (alias) return alias;
+  if (alias) return { entry: alias, match: 'alias' };
 
   const hits = searchIcons(clean.replace(/[/_-]+/g, ' '), { limit: 1 });
-  if (hits.length > 0) return hits[0];
+  if (hits.length > 0) return { entry: hits[0], match: 'fuzzy' };
 
-  return byId.get('generic/client-web') ?? ICON_CATALOG[0];
+  return { entry: byId.get('generic/client-web') ?? ICON_CATALOG[0], match: 'unknown' };
+}
+
+/**
+ * Resolves any exact id (`azure/cosmos-db`), short alias (`cosmosdb`, `s3`, `gke`),
+ * or fuzzy term to a valid catalog IconEntry.
+ */
+export function resolveIconSlug(raw: string): IconEntry {
+  return resolveIconMatch(raw).entry;
 }
 
 const FALLBACK_SVG =
@@ -226,15 +236,7 @@ export async function loadIconSvg(id: string): Promise<string> {
 }
 
 export function getVendorCounts(): Record<VendorId, number> {
-  const counts: Record<VendorId, number> = {
-    aws: 0,
-    azure: 0,
-    gcp: 0,
-    k8s: 0,
-    entra: 0,
-    ai: 0,
-    generic: 0,
-  };
+  const counts = Object.fromEntries(VENDOR_IDS.map((v) => [v, 0])) as Record<VendorId, number>;
   for (const icon of ICON_CATALOG) {
     counts[icon.vendor] = (counts[icon.vendor] ?? 0) + 1;
   }

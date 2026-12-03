@@ -18,7 +18,7 @@ interface UpgradeModalProps {
 }
 
 const PRO_PERKS = [
-  '1080p 60fps Animated Flow Video (.webm) & Looping .gif for PowerPoint, Keynote & LinkedIn',
+  '1080p Animated Flow Video at up to 60fps (.webm) & Looping .gif for PowerPoint, Keynote & LinkedIn',
   'Watermark-Free 4K Isometric 3D PNG & Crisp Vector SVG (Dark, Light & Transparent)',
   'Editable Native PowerPoint (.pptx), Draw.io (.drawio) & Excalidraw (.excalidraw) Exports',
   'All 24 Production Reference Blueprints unlocked for 1-click cloning & white-label export',

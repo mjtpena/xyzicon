@@ -135,305 +135,501 @@ function extractBraceBlock(input: string, openBraceIdx: number): { body: string;
 
 export function detectIacFormat(input: string): IacFormat {
   if (/^\s*(?:graph|flowchart)\s+(?:LR|RL|TD|TB|BT)/im.test(input)) return 'mermaid';
-  if (/^\s*resource\s+"[^"]+"\s+"[^"]+"/m.test(input)) return 'terraform';
-  if (/^\s*resource\s+[a-zA-Z0-9_]+\s+'[^']+'/m.test(input)) return 'bicep';
+  if (/^\s*(?:resource\s+"[^"]+"\s+"[^"]+"|module\s+"[^"]+"\s*\{)/m.test(input)) return 'terraform';
+  if (/^\s*(?:resource|module)\s+[a-zA-Z0-9_]+\s+'[^']+'/m.test(input)) return 'bicep';
   if (/^\s*services\s*:/m.test(input)) return 'docker-compose';
   return 'terraform';
 }
 
-export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
-  format: IacFormat;
-  graph: DiagramGraph;
-} {
-  const format = forcedFormat ?? detectIacFormat(input);
+interface Parts {
+  groups: DiagramGroup[];
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+  direction?: LayoutDirection;
+}
+
+function makeEdgeAdder(edges: DiagramEdge[]) {
+  const seen = new Set<string>();
+  return (edge: Omit<DiagramEdge, 'id'>) => {
+    const key = `${edge.source}->${edge.target}`;
+    if (edge.source === edge.target || seen.has(key)) return;
+    seen.add(key);
+    edges.push({ id: `e_${edges.length + 1}`, ...edge });
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Terraform
+// ---------------------------------------------------------------------------
+
+/** Network/resource-group types rendered as boundary groups instead of nodes (inner first). */
+const TF_CONTAINERS: Record<string, { rank: number; color: string; label: string }> = {
+  aws_subnet: { rank: 0, color: '#34D399', label: 'Subnet' },
+  azurerm_subnet: { rank: 0, color: '#34D399', label: 'Subnet' },
+  google_compute_subnetwork: { rank: 0, color: '#34D399', label: 'Subnet' },
+  aws_vpc: { rank: 1, color: '#38BDF8', label: 'VPC' },
+  azurerm_virtual_network: { rank: 1, color: '#38BDF8', label: 'VNet' },
+  google_compute_network: { rank: 1, color: '#38BDF8', label: 'VPC network' },
+  azurerm_resource_group: { rank: 2, color: '#0078D4', label: 'Resource group' },
+};
+
+function importTerraform(input: string): Parts {
   const groups: DiagramGroup[] = [];
   const nodes: DiagramNode[] = [];
   const edges: DiagramEdge[] = [];
-  let direction: LayoutDirection = 'LR';
+  const addEdge = makeEdgeAdder(edges);
 
-  if (format === 'terraform') {
-    const headerRegex = /resource\s+"([^"]+)"\s+"([^"]+)"\s*\{/g;
-    const rawBodies = new Map<string, string>();
-    const rawMeta: Array<{ id: string; resType: string; resName: string }> = [];
-    const groupId = 'tf_stack';
-    groups.push({ id: groupId, label: 'Terraform Cloud Stack', subtitle: 'Imported from .tf', color: '#38BDF8' });
-
-    let m: RegExpExecArray | null;
-    while ((m = headerRegex.exec(input)) !== null) {
-      const [, resType, resName] = m;
-      const openIdx = m.index + m[0].length - 1;
-      const { body, endIdx } = extractBraceBlock(input, openIdx);
-      headerRegex.lastIndex = endIdx + 1;
-
-      const nodeId = `${resType}_${resName}`.replace(/[^a-zA-Z0-9_]/g, '_');
-      rawBodies.set(nodeId, body);
-      rawMeta.push({ id: nodeId, resType, resName });
-      nodes.push({
-        id: nodeId,
-        icon: mapResourceType(resType),
-        label: cleanLabel(resName),
-        subtitle: resType,
-        groupId,
+  interface Block {
+    id: string;
+    kind: 'resource' | 'module';
+    type: string;
+    name: string;
+    body: string;
+    ref: RegExp;
+  }
+  const blocks: Block[] = [];
+  const headerRegex = /^\s*(resource|module)\s+"([^"]+)"(?:\s+"([^"]+)")?\s*\{/gm;
+  let m: RegExpExecArray | null;
+  while ((m = headerRegex.exec(input)) !== null) {
+    const [, kind, first, second] = m;
+    const openIdx = m.index + m[0].length - 1;
+    const { body, endIdx } = extractBraceBlock(input, openIdx);
+    headerRegex.lastIndex = endIdx + 1;
+    if (kind === 'resource' && second) {
+      blocks.push({
+        id: `${first}_${second}`.replace(/[^a-zA-Z0-9_]/g, '_'),
+        kind: 'resource',
+        type: first,
+        name: second,
+        body,
+        ref: new RegExp(`\\b${escapeRegExp(first)}\\.${escapeRegExp(second)}(?![a-zA-Z0-9_-])`),
+      });
+    } else if (kind === 'module' && !second) {
+      blocks.push({
+        id: `module_${first}`.replace(/[^a-zA-Z0-9_]/g, '_'),
+        kind: 'module',
+        type: 'module',
+        name: first,
+        body,
+        ref: new RegExp(`\\bmodule\\.${escapeRegExp(first)}(?![a-zA-Z0-9_-])`),
       });
     }
+  }
 
-    // Infer edges using original resource names (preserving hyphens)
-    const nodeRefs = rawMeta.map((meta) => ({
-      id: meta.id,
-      refPattern: new RegExp(
-        `\\b${escapeRegExp(meta.resType)}\\.${escapeRegExp(meta.resName)}(?![a-zA-Z0-9_-])`
-      ),
-    }));
+  const containers = blocks.filter((b) => b.kind === 'resource' && b.type in TF_CONTAINERS);
+  const containerIds = new Set(containers.map((c) => c.id));
+  const rankOf = (b: Block) => TF_CONTAINERS[b.type].rank;
 
-    for (const [srcId, body] of rawBodies.entries()) {
-      for (const ref of nodeRefs) {
-        if (ref.id !== srcId && ref.refPattern.test(body)) {
-          edges.push({
-            id: `e_${edges.length + 1}`,
-            source: srcId,
-            target: ref.id,
-            label: 'ref',
-            pulse: 'cyan',
-          });
+  /** Innermost container a block references (subnet beats VPC beats resource group). */
+  const innermostContainer = (b: Block, minRank = -1): Block | undefined =>
+    containers
+      .filter((c) => c.id !== b.id && rankOf(c) > minRank && c.ref.test(b.body))
+      .sort((x, y) => rankOf(x) - rankOf(y))[0];
+
+  for (const c of containers) {
+    const parent = innermostContainer(c, rankOf(c));
+    groups.push({
+      id: c.id,
+      label: cleanLabel(c.name),
+      subtitle: TF_CONTAINERS[c.type].label,
+      color: TF_CONTAINERS[c.type].color,
+      parentId: parent?.id,
+    });
+  }
+
+  let needsDefaultGroup = false;
+  for (const b of blocks) {
+    if (containerIds.has(b.id)) continue;
+    const container = innermostContainer(b);
+    if (!container) needsDefaultGroup = true;
+    const source = b.kind === 'module' ? b.body.match(/source\s*=\s*"([^"]+)"/)?.[1] : undefined;
+    nodes.push({
+      id: b.id,
+      icon:
+        b.kind === 'module'
+          ? resolveIconSlug(
+              (source ?? b.name)
+                .split('/')
+                .filter((seg) => seg && !/^(aws|azurerm|google|terraform|modules?|\.+)$/i.test(seg))
+                .pop() ?? b.name
+            ).id
+          : mapResourceType(b.type),
+      label: cleanLabel(b.name),
+      subtitle: b.kind === 'module' ? `module${source ? ` · ${source}` : ''}` : b.type,
+      groupId: container?.id ?? 'tf_stack',
+    });
+  }
+  if (needsDefaultGroup) {
+    groups.unshift({ id: 'tf_stack', label: 'Terraform Stack', subtitle: 'Imported from .tf', color: '#7B42BC' });
+  }
+
+  // Edges are only drawn for real references; containment is shown by groups, not arrows.
+  for (const src of blocks) {
+    if (containerIds.has(src.id)) continue;
+    for (const tgt of blocks) {
+      if (tgt.id === src.id || containerIds.has(tgt.id)) continue;
+      if (tgt.ref.test(src.body)) addEdge({ source: src.id, target: tgt.id, pulse: 'cyan' });
+    }
+  }
+  return { groups, nodes, edges };
+}
+
+// ---------------------------------------------------------------------------
+// Bicep
+// ---------------------------------------------------------------------------
+
+function importBicep(input: string): Parts {
+  const groups: DiagramGroup[] = [
+    { id: 'azure_rg', label: 'Azure Resource Group', subtitle: 'Imported from .bicep', color: '#0078D4' },
+  ];
+  const nodes: DiagramNode[] = [];
+  const edges: DiagramEdge[] = [];
+  const addEdge = makeEdgeAdder(edges);
+  const bodies = new Map<string, string>();
+
+  // resource x 'Type@ver' [existing] = [if (cond)] [[for item in list: [if (cond)]] {
+  const headerRegex =
+    /^\s*(resource|module)\s+([a-zA-Z0-9_]+)\s+'([^'@]+)(?:@[^']+)?'(?:\s+existing)?\s*=\s*(?:if\s*\((?:[^()]|\([^()]*\))*\)\s*)?(\[\s*for\s+[^:]+:\s*(?:if\s*\((?:[^()]|\([^()]*\))*\)\s*)?)?\{/gm;
+  let m: RegExpExecArray | null;
+  while ((m = headerRegex.exec(input)) !== null) {
+    const [, kind, symName, typeOrPath, loop] = m;
+    const openIdx = m.index + m[0].length - 1;
+    const { body, endIdx } = extractBraceBlock(input, openIdx);
+    headerRegex.lastIndex = endIdx + 1;
+    bodies.set(symName, body);
+    const isModule = kind === 'module';
+    const moduleName = typeOrPath.split('/').pop()?.replace(/\.bicep$/i, '') ?? symName;
+    nodes.push({
+      id: symName,
+      icon: isModule ? resolveIconSlug(moduleName).id : mapResourceType(typeOrPath),
+      label: cleanLabel(symName) + (loop ? ' (×n)' : ''),
+      subtitle: isModule ? `module · ${typeOrPath}` : typeOrPath.split('/').pop(),
+      groupId: 'azure_rg',
+    });
+  }
+
+  for (const [srcId, body] of bodies.entries()) {
+    const dependsBlock = body.match(/dependsOn\s*:\s*\[([\s\S]*?)\]/)?.[1] ?? '';
+    for (const target of nodes) {
+      if (target.id === srcId) continue;
+      const id = escapeRegExp(target.id);
+      if (new RegExp(`\\bparent\\s*:\\s*${id}\\b`).test(body)) {
+        addEdge({ source: srcId, target: target.id, label: 'parent', pulse: 'none', dashed: true });
+      } else if (
+        new RegExp(`\\b${id}\\.(?:id|name|properties|outputs)\\b`).test(body) ||
+        (dependsBlock && new RegExp(`\\b${id}\\b`).test(dependsBlock))
+      ) {
+        addEdge({ source: srcId, target: target.id, pulse: 'cyan' });
+      }
+    }
+  }
+  return { groups, nodes, edges };
+}
+
+// ---------------------------------------------------------------------------
+// Docker Compose
+// ---------------------------------------------------------------------------
+
+function importCompose(input: string): Parts {
+  const nodes: DiagramNode[] = [];
+  const edges: DiagramEdge[] = [];
+  const addEdge = makeEdgeAdder(edges);
+  const lines = input.split(/\r?\n/);
+  let servicesIndent: number | null = null;
+  let serviceIndent: number | null = null;
+  let currentSvc: string | null = null;
+  type ListKey = 'depends_on' | 'networks' | 'links';
+  let listKey: ListKey | null = null;
+  let listIndent = 0;
+  let listChildIndent: number | null = null;
+  const svcImages = new Map<string, string>();
+  const relations: Array<[string, string]> = [];
+  const svcNetworks = new Map<string, string[]>();
+
+  for (const line of lines) {
+    if (/^\s*#/.test(line) || /^\s*$/.test(line)) continue;
+    const indent = line.match(/^(\s*)/)?.[1].length ?? 0;
+    const trimmed = line.trim();
+
+    if (/^services\s*:\s*$/.test(trimmed)) {
+      servicesIndent = indent;
+      serviceIndent = null;
+      currentSvc = null;
+      listKey = null;
+      continue;
+    }
+    if (servicesIndent === null) continue;
+    if (indent <= servicesIndent) {
+      // Left the services: block (e.g. top-level networks:/volumes:)
+      servicesIndent = null;
+      currentSvc = null;
+      listKey = null;
+      continue;
+    }
+    if (serviceIndent === null) serviceIndent = indent;
+
+    if (indent === serviceIndent) {
+      const svcMatch = trimmed.match(/^["']?([a-zA-Z0-9_.-]+)["']?\s*:/);
+      if (svcMatch) {
+        currentSvc = svcMatch[1];
+        listKey = null;
+        if (!svcImages.has(currentSvc)) svcImages.set(currentSvc, currentSvc);
+      }
+      continue;
+    }
+    if (!currentSvc) continue;
+
+    if (listKey) {
+      if (indent <= listIndent) {
+        listKey = null;
+      } else {
+        if (listChildIndent === null) listChildIndent = indent;
+        const item =
+          trimmed.match(/^-\s+["']?([a-zA-Z0-9_.-]+)(?::[a-zA-Z0-9_.-]+)?["']?/)?.[1] ??
+          (indent === listChildIndent ? trimmed.match(/^["']?([a-zA-Z0-9_.-]+)["']?\s*:/)?.[1] : undefined);
+        if (item) {
+          if (listKey === 'networks') svcNetworks.set(currentSvc, [...(svcNetworks.get(currentSvc) ?? []), item]);
+          else relations.push([currentSvc, item]);
         }
-      }
-    }
-
-    if (edges.length === 0 && nodes.length > 1) {
-      for (let i = 0; i < nodes.length - 1; i++) {
-        edges.push({
-          id: `e_${i + 1}`,
-          source: nodes[i].id,
-          target: nodes[i + 1].id,
-          pulse: i % 2 === 0 ? 'cyan' : 'emerald',
-        });
-      }
-    }
-  } else if (format === 'bicep') {
-    const headerRegex = /resource\s+([a-zA-Z0-9_]+)\s+'([^'@]+)(?:@[^']+)?'(?:\s+existing)?\s*=\s*\{/g;
-    const bodies = new Map<string, string>();
-    const groupId = 'azure_rg';
-    groups.push({ id: groupId, label: 'Azure Resource Group', subtitle: 'Imported from .bicep', color: '#0078D4' });
-
-    let m: RegExpExecArray | null;
-    while ((m = headerRegex.exec(input)) !== null) {
-      const [, symName, providerType] = m;
-      const openIdx = m.index + m[0].length - 1;
-      const { body, endIdx } = extractBraceBlock(input, openIdx);
-      headerRegex.lastIndex = endIdx + 1;
-
-      bodies.set(symName, body);
-      nodes.push({
-        id: symName,
-        icon: mapResourceType(providerType),
-        label: cleanLabel(symName),
-        subtitle: providerType.split('/').pop(),
-        groupId,
-      });
-    }
-
-    for (const [srcId, body] of bodies.entries()) {
-      const dependsBlockMatch = body.match(/dependsOn\s*:\s*\[([\s\S]*?)\]/);
-      const dependsBlock = dependsBlockMatch ? dependsBlockMatch[1] : '';
-      for (const target of nodes) {
-        if (target.id === srcId) continue;
-        const propRef = new RegExp(`\\b${escapeRegExp(target.id)}\\.(?:id|name|properties)\\b`);
-        const depRef = new RegExp(`\\b${escapeRegExp(target.id)}\\b`);
-        if (propRef.test(body) || (dependsBlock && depRef.test(dependsBlock))) {
-          edges.push({
-            id: `e_${edges.length + 1}`,
-            source: srcId,
-            target: target.id,
-            label: 'dependsOn',
-            pulse: 'cyan',
-          });
-        }
-      }
-    }
-  } else if (format === 'docker-compose') {
-    const groupId = 'compose_net';
-    groups.push({ id: groupId, label: 'Docker Compose Network', subtitle: 'Imported from docker-compose.yml', color: '#326CE5' });
-    const lines = input.split(/\r?\n/);
-    let inServices = false;
-    let serviceIndent: number | null = null;
-    let currentSvc: string | null = null;
-    let inDepends = false;
-    let dependsIndent = 0;
-    let dependsChildIndent: number | null = null;
-    const svcImages = new Map<string, string>();
-    const dependsList: Array<[string, string]> = [];
-
-    for (const line of lines) {
-      if (/^\s*#/.test(line) || /^\s*$/.test(line)) continue;
-      if (/^services\s*:/.test(line)) {
-        inServices = true;
-        serviceIndent = null;
         continue;
       }
-      if (inServices && /^\S/.test(line)) {
-        inServices = false;
-        currentSvc = null;
-        inDepends = false;
-        dependsChildIndent = null;
-        continue;
-      }
-      if (!inServices) continue;
-
-      const indent = line.match(/^(\s*)/)?.[1].length ?? 0;
-      if (serviceIndent === null && indent > 0) {
-        serviceIndent = indent;
-      }
-
-      if (serviceIndent !== null && indent === serviceIndent) {
-        const svcMatch = line.trim().match(/^([a-zA-Z0-9_-]+)\s*:/);
-        if (svcMatch) {
-          currentSvc = svcMatch[1];
-          inDepends = false;
-          dependsChildIndent = null;
-          if (!svcImages.has(currentSvc)) svcImages.set(currentSvc, currentSvc);
-          continue;
-        }
-      }
-
-      if (currentSvc) {
-        if (inDepends) {
-          if (indent <= dependsIndent) {
-            inDepends = false;
-            dependsChildIndent = null;
-          } else {
-            if (dependsChildIndent === null) dependsChildIndent = indent;
-            const listItem = line.trim().match(/^-\s+["']?([a-zA-Z0-9_-]+)["']?/);
-            const mapItem = line.trim().match(/^([a-zA-Z0-9_-]+)\s*:/);
-            if (listItem) {
-              dependsList.push([currentSvc, listItem[1]]);
-              continue;
-            } else if (mapItem && indent === dependsChildIndent) {
-              dependsList.push([currentSvc, mapItem[1]]);
-              continue;
-            }
-          }
-        }
-
-        const imgMatch = line.match(/^\s+image\s*:\s*["']?([^\s#"']+)["']?/);
-        if (imgMatch) {
-          svcImages.set(currentSvc, imgMatch[1]);
-          continue;
-        }
-        if (/^\s+depends_on\s*:/.test(line)) {
-          inDepends = true;
-          dependsIndent = indent;
-          dependsChildIndent = null;
-        }
-      }
     }
 
-    for (const [svc, img] of svcImages.entries()) {
-      const iconQuery = img.split(':')[0].split('/').pop() ?? svc;
-      nodes.push({
-        id: svc,
-        icon: resolveIconSlug(iconQuery).id,
-        label: cleanLabel(svc),
-        subtitle: img !== svc ? img : 'container',
-        groupId,
-      });
+    const img = trimmed.match(/^image\s*:\s*["']?([^\s#"']+)["']?/);
+    if (img) {
+      svcImages.set(currentSvc, img[1]);
+      continue;
     }
-    for (const [src, tgt] of dependsList) {
-      if (svcImages.has(src) && svcImages.has(tgt)) {
-        edges.push({
-          id: `e_${edges.length + 1}`,
-          source: src,
-          target: tgt,
-          label: 'TCP',
-          pulse: 'emerald',
-        });
-      }
-    }
-  } else {
-    // Mermaid flowchart heuristic
-    const dirHeader = input.match(/^\s*(?:graph|flowchart)\s+(LR|RL|TD|TB|BT)/im);
-    if (dirHeader && /^(TD|TB|BT)$/i.test(dirHeader[1])) {
-      direction = 'TB';
-    }
-
-    const seen = new Map<string, DiagramNode>();
-    const ensureNode = (id: string, label?: string) => {
-      if (!seen.has(id)) {
-        const display = label?.trim() || cleanLabel(id);
-        const n: DiagramNode = {
-          id,
-          icon: resolveIconSlug(display).id,
-          label: display,
-        };
-        seen.set(id, n);
-        nodes.push(n);
-      } else if (label && label.trim()) {
-        seen.get(id)!.label = label.trim();
-      }
-    };
-
-    const parseNodeToken = (token: string): { id: string; label?: string } | null => {
-      const m = token
-        .trim()
-        .match(/^([a-zA-Z0-9_-]+)(?:\[\(?["']?([^"'\])]+)["']?\)?\]|\(\[?["']?([^"')]+)["']?\]?\)|\{["']?([^"'}]+)["']?\})?$/);
-      if (!m) return null;
-      return { id: m[1], label: m[2] || m[3] || m[4] };
-    };
-
-    // Parse line by line to support chained edges (A --> B --> C), --> |label|, -.->, ==>, <-->
-    const arrowRe = /\s*(<-->|-->|-\.->|==>|--\s*"?([^"-]+?)"?\s*-->)\s*(?:\|([^|]+)\|\s*)?/g;
-    for (const rawLine of input.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith('%%') || /^(?:graph|flowchart|subgraph|end)\b/i.test(line)) continue;
-
-      const matches = Array.from(line.matchAll(arrowRe));
-      if (matches.length === 0) continue;
-
-      let cursor = 0;
-      const segments: string[] = [];
-      for (const match of matches) {
-        segments.push(line.slice(cursor, match.index!));
-        cursor = match.index! + match[0].length;
-      }
-      segments.push(line.slice(cursor));
-
-      for (let i = 0; i < matches.length; i++) {
-        const src = parseNodeToken(segments[i]);
-        const tgt = parseNodeToken(segments[i + 1]);
-        if (!src || !tgt) continue;
-        ensureNode(src.id, src.label);
-        ensureNode(tgt.id, tgt.label);
-
-        const arrowToken = matches[i][1];
-        const edgeLabel = (matches[i][2] || matches[i][3] || '').trim();
-        const pulse: PulseColor = /ai|llm|vector|embed/i.test(edgeLabel)
-          ? 'emerald'
-          : /event|async|queue/i.test(edgeLabel)
-          ? 'amber'
-          : 'cyan';
-        edges.push({
-          id: `e_${edges.length + 1}`,
-          source: src.id,
-          target: tgt.id,
-          label: edgeLabel || undefined,
-          pulse,
-          dashed: arrowToken === '-.->',
-          bidirectional: arrowToken === '<-->',
-        });
+    const key = trimmed.match(/^(depends_on|networks|links)\s*:\s*(.*)$/);
+    if (key) {
+      const inline = key[2].match(/^\[(.*)\]\s*$/);
+      if (inline) {
+        for (const raw of inline[1].split(',')) {
+          const item = raw.trim().replace(/^["']|["']$/g, '');
+          if (!item) continue;
+          if (key[1] === 'networks') svcNetworks.set(currentSvc, [...(svcNetworks.get(currentSvc) ?? []), item]);
+          else relations.push([currentSvc, item.split(':')[0]]);
+        }
+      } else {
+        listKey = key[1] as ListKey;
+        listIndent = indent;
+        listChildIndent = null;
       }
     }
   }
 
+  // One boundary group per network (a service goes in the first network it joins).
+  const groups: DiagramGroup[] = [];
+  const palette = ['#326CE5', '#34D399', '#F59E0B', '#FB7185', '#38BDF8'];
+  const groupFor = (net: string) => {
+    const id = `net_${net.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+    if (!groups.some((g) => g.id === id)) {
+      groups.push({ id, label: cleanLabel(net), subtitle: 'Docker network', color: palette[groups.length % palette.length] });
+    }
+    return id;
+  };
+  for (const [svc, img] of svcImages.entries()) {
+    const net = svcNetworks.get(svc)?.[0] ?? 'default';
+    const iconQuery = img.split('@')[0].split(':')[0].split('/').pop() ?? svc;
+    nodes.push({
+      id: svc,
+      icon: resolveIconSlug(iconQuery).id,
+      label: cleanLabel(svc),
+      subtitle: img !== svc ? img : 'container',
+      groupId: groupFor(net),
+    });
+  }
+  for (const [src, tgt] of relations) {
+    if (svcImages.has(src) && svcImages.has(tgt)) addEdge({ source: src, target: tgt, pulse: 'emerald' });
+  }
+  return { groups, nodes, edges };
+}
+
+// ---------------------------------------------------------------------------
+// Mermaid
+// ---------------------------------------------------------------------------
+
+/** Strips Mermaid shape delimiters: [x] (x) ([x]) [[x]] [(x)] ((x)) {x} {{x}} >x] [/x/] [\x\]. */
+function stripShape(rest: string): string | undefined {
+  let label = rest.trim();
+  if (!label) return undefined;
+  label = label.replace(/^[[({>]+[/\\]?/, '').replace(/[/\\]?[\])}]+$/, '');
+  label = label.trim().replace(/^["'`]|["'`]$/g, '').trim();
+  return label
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/#quot;/g, '"')
+    .trim() || undefined;
+}
+
+function parseMermaidNode(token: string): { id: string; label?: string } | null {
+  const m = token.trim().match(/^([a-zA-Z0-9_-]+)(.*)$/);
+  if (!m) return null;
+  const rest = m[2].trim().replace(/:::\s*[\w-]+$/, '');
+  if (rest && !/^[[({>]/.test(rest)) return null;
+  return { id: m[1], label: stripShape(rest) };
+}
+
+// Longest/labelled forms first. Groups: 1 = arrow, 2-4 = inline text label, 5 = |pipe| label.
+const MERMAID_ARROW =
+  /\s*(<-->|<-\.->|<==>|--\s*([^-|>\s][^>]*?)\s*-->|-\.\s*([^.]+?)\s*\.->|==\s*([^=]+?)\s*==>|-\.->|-->|---|-\.-|==>|===|--[ox](?=\s))\s*(?:\|([^|]+)\|\s*)?/g;
+
+function importMermaid(input: string): Parts {
+  const groups: DiagramGroup[] = [];
+  const nodes: DiagramNode[] = [];
+  const edges: DiagramEdge[] = [];
+  const header = input.match(/^\s*(?:graph|flowchart)\s+(LR|RL|TD|TB|BT)/im);
+  const direction: LayoutDirection = header && /^(TD|TB|BT)$/i.test(header[1]) ? 'TB' : 'LR';
+  const groupStack: string[] = [];
+  const palette = ['#38BDF8', '#34D399', '#F59E0B', '#A78BFA', '#FB7185'];
+
+  const seen = new Map<string, DiagramNode>();
+  const ensureNode = (id: string, label?: string) => {
+    const existing = seen.get(id);
+    if (existing) {
+      if (label) {
+        existing.label = label;
+        existing.icon = resolveIconSlug(label).id;
+      }
+      if (!existing.groupId && groupStack.length) existing.groupId = groupStack[groupStack.length - 1];
+      return;
+    }
+    const display = label || cleanLabel(id);
+    const n: DiagramNode = { id, icon: resolveIconSlug(display).id, label: display };
+    if (groupStack.length) n.groupId = groupStack[groupStack.length - 1];
+    seen.set(id, n);
+    nodes.push(n);
+  };
+  /** `A & B` lists on either side of an arrow. */
+  const parseSide = (segment: string) =>
+    segment
+      .split('&')
+      .map((t) => parseMermaidNode(t))
+      .filter((n): n is { id: string; label?: string } => !!n);
+
+  for (const rawLine of input.split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/;\s*$/, '');
+    if (!line || line.startsWith('%%') || /^(?:graph|flowchart)\b/i.test(line)) continue;
+    if (/^(?:classDef|class|style|linkStyle|click|direction)\b/i.test(line)) continue;
+
+    const sub = line.match(/^subgraph\s+(.+)$/i);
+    if (sub) {
+      const spec = sub[1].trim();
+      const idWithLabel = spec.match(/^([a-zA-Z0-9_-]+)\s*\[(.+)\]$/);
+      const label = idWithLabel ? stripShape(`[${idWithLabel[2]}]`) : stripShape(spec) ?? spec;
+      const baseId = `sg_${(idWithLabel?.[1] ?? spec).replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 40)}`;
+      let id = baseId;
+      for (let n = 2; groups.some((g) => g.id === id); n++) id = `${baseId}_${n}`;
+      groups.push({
+        id,
+        label: label ?? cleanLabel(spec),
+        color: palette[groups.length % palette.length],
+        parentId: groupStack[groupStack.length - 1],
+      });
+      groupStack.push(id);
+      continue;
+    }
+    if (/^end$/i.test(line)) {
+      groupStack.pop();
+      continue;
+    }
+
+    const matches = Array.from(line.matchAll(MERMAID_ARROW));
+    if (matches.length === 0) {
+      // Standalone node declarations, e.g. `db[(Postgres)]` or `a & b`
+      for (const n of parseSide(line)) ensureNode(n.id, n.label);
+      continue;
+    }
+
+    let cursor = 0;
+    const segments: string[] = [];
+    for (const match of matches) {
+      segments.push(line.slice(cursor, match.index!));
+      cursor = match.index! + match[0].length;
+    }
+    segments.push(line.slice(cursor));
+
+    for (let i = 0; i < matches.length; i++) {
+      const sources = parseSide(segments[i]);
+      const targets = parseSide(segments[i + 1]);
+      const arrow = matches[i][1];
+      const edgeLabel = (matches[i][2] || matches[i][3] || matches[i][4] || matches[i][5] || '')
+        .trim()
+        .replace(/^["']|["']$/g, '');
+      const pulse: PulseColor = /ai|llm|vector|embed/i.test(edgeLabel)
+        ? 'emerald'
+        : /event|async|queue/i.test(edgeLabel)
+          ? 'amber'
+          : 'cyan';
+      for (const src of sources) {
+        ensureNode(src.id, src.label);
+        for (const tgt of targets) {
+          ensureNode(tgt.id, tgt.label);
+          edges.push({
+            id: `e_${edges.length + 1}`,
+            source: src.id,
+            target: tgt.id,
+            label: edgeLabel || undefined,
+            pulse,
+            dashed: arrow.includes('.'),
+            bidirectional: arrow.startsWith('<'),
+          });
+        }
+      }
+    }
+  }
+  return { groups, nodes, edges, direction };
+}
+
+const FORMAT_TITLE: Record<IacFormat, string> = {
+  terraform: 'Terraform',
+  bicep: 'Bicep',
+  'docker-compose': 'Docker Compose',
+  mermaid: 'Mermaid',
+};
+
+export function importIacToDiagram(
+  input: string,
+  forcedFormat?: IacFormat
+): {
+  format: IacFormat;
+  graph: DiagramGraph;
+} {
+  const format = forcedFormat ?? detectIacFormat(input);
+  const parts =
+    format === 'terraform'
+      ? importTerraform(input)
+      : format === 'bicep'
+        ? importBicep(input)
+        : format === 'docker-compose'
+          ? importCompose(input)
+          : importMermaid(input);
+
+  // Drop groups nothing ended up in (directly or via a child group).
+  const used = new Set(parts.nodes.map((n) => n.groupId).filter(Boolean) as string[]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const g of parts.groups) {
+      if (used.has(g.id) && g.parentId && !used.has(g.parentId)) {
+        used.add(g.parentId);
+        grew = true;
+      }
+    }
+  }
+  const mermaidTitle = format === 'mermaid' ? input.match(/^\s*title\s*:\s*(.+)$/m)?.[1]?.trim() : undefined;
+
   return {
     format,
     graph: {
-      title: `Imported ${format.toUpperCase()} Architecture`,
+      title: mermaidTitle || `Imported ${FORMAT_TITLE[format]} Architecture`,
       theme: 'executive-dark',
       view: 'isometric',
-      direction,
+      direction: parts.direction ?? 'LR',
       animate: true,
-      groups,
-      nodes,
-      edges,
+      groups: parts.groups.filter((g) => used.has(g.id)),
+      nodes: parts.nodes,
+      edges: parts.edges,
     },
   };
 }

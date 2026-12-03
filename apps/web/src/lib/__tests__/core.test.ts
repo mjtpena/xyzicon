@@ -365,3 +365,183 @@ test('sanitizeDiagramGraph validates opened files and autosaves', async () => {
   assert.equal(safe!.nodes[0].icon, 'generic/compute');
   assert.equal(safe!.edges[0].pulse, 'cyan');
 });
+
+test('Terraform importer groups by VPC/subnet, imports modules, and never invents edges', () => {
+  const tf = `
+resource "aws_vpc" "main" { cidr_block = "10.0.0.0/16" }
+resource "aws_subnet" "private" { vpc_id = aws_vpc.main.id }
+resource "aws_lambda_function" "api" {
+  vpc_config { subnet_ids = [aws_subnet.private.id] }
+  environment { variables = { TABLE = aws_dynamodb_table.orders.name } }
+}
+resource "aws_dynamodb_table" "orders" { name = "orders" }
+resource "aws_s3_bucket" "assets" { bucket = "x" }
+module "cdn" {
+  source = "terraform-aws-modules/cloudfront/aws"
+  origin = aws_s3_bucket.assets.bucket_regional_domain_name
+}
+`;
+  const { format, graph } = importIacToDiagram(tf);
+  assert.equal(format, 'terraform');
+  const subnet = graph.groups.find((g) => g.id === 'aws_subnet_private');
+  assert.equal(subnet?.parentId, 'aws_vpc_main');
+  assert.equal(graph.nodes.find((n) => n.id === 'aws_lambda_function_api')?.groupId, 'aws_subnet_private');
+  assert.ok(!graph.nodes.some((n) => n.id === 'aws_vpc_main'), 'containers become groups, not nodes');
+  assert.ok(graph.nodes.some((n) => n.id === 'module_cdn' && n.subtitle?.includes('cloudfront')));
+  const pairs = graph.edges.map((e) => `${e.source}>${e.target}`).sort();
+  assert.deepEqual(pairs, [
+    'aws_lambda_function_api>aws_dynamodb_table_orders',
+    'module_cdn>aws_s3_bucket_assets',
+  ]);
+
+  const unrelated = importIacToDiagram(`resource "aws_s3_bucket" "a" {}\nresource "aws_sqs_queue" "b" {}`);
+  assert.equal(unrelated.graph.edges.length, 0, 'no fabricated chain between unrelated resources');
+});
+
+test('Bicep importer handles modules, conditions, loops, and parent:', () => {
+  const bicep = `
+resource sa 'Microsoft.Storage/storageAccounts@2023-01-01' = if (deployStorage) {
+  name: 'st'
+}
+resource blobSvc 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01' = {
+  parent: sa
+  name: 'default'
+}
+resource apps 'Microsoft.Web/sites@2022-03-01' = [for i in range(0, 3): {
+  name: 'app\${i}'
+  properties: { storage: sa.id }
+}]
+module net './modules/network.bicep' = {
+  name: 'net'
+}
+`;
+  const { format, graph } = importIacToDiagram(bicep);
+  assert.equal(format, 'bicep');
+  assert.deepEqual(graph.nodes.map((n) => n.id).sort(), ['apps', 'blobSvc', 'net', 'sa']);
+  assert.match(graph.nodes.find((n) => n.id === 'apps')!.label, /×n/);
+  assert.ok(graph.edges.some((e) => e.source === 'blobSvc' && e.target === 'sa' && e.label === 'parent'));
+  assert.ok(graph.edges.some((e) => e.source === 'apps' && e.target === 'sa'));
+});
+
+test('Compose importer groups services by network and reads inline lists', () => {
+  const compose = `
+services:
+  web:
+    image: nginx:1.27
+    networks: [frontend]
+    depends_on: [api]
+  api:
+    image: node:22
+    networks:
+      - frontend
+      - backend
+    depends_on:
+      - db
+  db:
+    image: postgres:16
+    networks:
+      - backend
+networks:
+  frontend:
+  backend:
+`;
+  const { graph } = importIacToDiagram(compose);
+  assert.deepEqual(graph.groups.map((g) => g.label).sort(), ['Backend', 'Frontend']);
+  assert.equal(graph.nodes.find((n) => n.id === 'db')?.groupId, 'net_backend');
+  assert.equal(graph.nodes.find((n) => n.id === 'web')?.groupId, 'net_frontend');
+  assert.deepEqual(graph.edges.map((e) => `${e.source}>${e.target}`).sort(), ['api>db', 'web>api']);
+  assert.ok(graph.edges.every((e) => !e.label), 'no invented TCP labels');
+});
+
+test('Mermaid importer: subgraphs, shapes, standalone nodes, & lists and arrow variants', () => {
+  const mmd = `flowchart TB
+  subgraph edge["Edge Tier"]
+    cdn((CDN))
+    waf{{WAF}}
+  end
+  subgraph core [Core Services]
+    api[/API Gateway/]
+    subgraph data [Data]
+      db[(Postgres)]
+    end
+  end
+  user>User]
+  user --> cdn & waf
+  cdn -- HTTPS --> api
+  api -.-> db
+  api ==> db
+  waf --- api
+  db -. replication .-> db2
+`;
+  const { graph } = importIacToDiagram(mmd);
+  assert.equal(graph.direction, 'TB');
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  assert.equal(byId.get('cdn')?.label, 'CDN');
+  assert.equal(byId.get('db')?.label, 'Postgres');
+  assert.equal(byId.get('api')?.label, 'API Gateway');
+  assert.equal(byId.get('user')?.label, 'User');
+  assert.equal(byId.get('db')?.groupId, 'sg_data');
+  assert.equal(graph.groups.find((g) => g.id === 'sg_data')?.parentId, 'sg_core');
+  assert.equal(graph.groups.find((g) => g.id === 'sg_edge')?.label, 'Edge Tier');
+  const edge = (s: string, t: string) => graph.edges.find((e) => e.source === s && e.target === t);
+  assert.ok(edge('user', 'cdn') && edge('user', 'waf'), '& expands to both targets');
+  assert.equal(edge('cdn', 'api')?.label, 'HTTPS');
+  assert.equal(edge('api', 'db')?.dashed, true);
+  assert.ok(edge('waf', 'api'));
+  assert.equal(edge('db', 'db2')?.label, 'replication');
+});
+
+test('Mermaid export round-trips through the Mermaid importer', async () => {
+  const { serializeMermaid } = await import('../dsl/mermaid-export.ts');
+  const mmd = serializeMermaid(DEFAULT_DIAGRAM);
+  assert.match(mmd, /^---\ntitle: /);
+  const { format, graph } = importIacToDiagram(mmd);
+  assert.equal(format, 'mermaid');
+  assert.equal(graph.nodes.length, DEFAULT_DIAGRAM.nodes.length);
+  assert.equal(graph.edges.length, DEFAULT_DIAGRAM.edges.length);
+  assert.equal(graph.groups.length, DEFAULT_DIAGRAM.groups.length);
+  assert.equal(graph.title, DEFAULT_DIAGRAM.title);
+  for (const n of DEFAULT_DIAGRAM.nodes) {
+    assert.equal(graph.nodes.find((x) => x.id === n.id)?.label, `${n.label}${n.subtitle ? ` ${n.subtitle}` : ''}`);
+  }
+});
+
+test('DSL parser warns on unknown icons and undeclared endpoints, with stable edge ids', () => {
+  const dsl = `
+api: aws/api-gateway "API"
+fn: aws/lamdba-typo-zzz "Fn"
+api -> fn
+api -> ghost
+api -> fn
+`;
+  const { graph, errors, warnings } = parseXyzDsl(dsl);
+  assert.equal(errors.length, 0);
+  assert.ok(warnings.some((w) => w.includes('lamdba-typo-zzz')), warnings.join('; '));
+  assert.ok(warnings.some((w) => w.includes('"ghost"')));
+  assert.ok(!warnings.some((w) => w.includes('aws/api-gateway')), 'exact ids do not warn');
+  assert.deepEqual(
+    graph.edges.map((e) => e.id),
+    ['e_api__fn', 'e_api__ghost', 'e_api__fn_2']
+  );
+  // Inserting a line above does not renumber existing edges
+  const again = parseXyzDsl(`db: aws/dynamodb\ndb -> api\n${dsl}`);
+  assert.ok(again.graph.edges.some((e) => e.id === 'e_api__ghost'));
+});
+
+test('PNG export size follows the diagram aspect ratio; Excalidraw labels bind to arrows', async () => {
+  const { pngExportSize } = await import('../exporters/svg.ts');
+  const laidOut = await computeElkLayout(DEFAULT_DIAGRAM);
+  const wide = pngExportSize({ ...laidOut, direction: 'LR' }, 3);
+  assert.equal(wide.width, 3840);
+  const bounds = (await import('../exporters/svg.ts')).computeDiagramBounds(laidOut);
+  const expected = Math.round(3840 * Math.min(1.6, Math.max(0.35, (bounds.height + 80) / (bounds.width + 80))));
+  assert.equal(wide.height, expected);
+  assert.deepEqual(pngExportSize(laidOut, 1, '16:9'), { width: 1280, height: 720 });
+
+  const ex = JSON.parse(await generateExcalidrawJson(laidOut));
+  const labelled = laidOut.edges.find((e) => e.label)!;
+  const label = ex.elements.find((e: any) => e.id === `edgelbl_${labelled.id}`);
+  const arrow = ex.elements.find((e: any) => e.id === `edge_${labelled.id}`);
+  assert.equal(label.containerId, arrow.id);
+  assert.ok(arrow.boundElements.some((b: any) => b.id === label.id && b.type === 'text'));
+});

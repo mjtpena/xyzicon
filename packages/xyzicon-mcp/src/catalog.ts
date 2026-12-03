@@ -8,14 +8,15 @@
  *     origin in Node, and
  *   - silently falls back to `generic/client-web` for unknown ids.
  *
- * This module reads the same data files (`apps/web/src/data/icons/*.json`, bundled at build time),
+ * This module reads the full catalog and core SVGs that `scripts/ingest-vendor-packs.ts` writes to
+ * `src/data/` (git-ignored; run `pnpm run sync:icons` first), bundled at build time. It
  * keeps the same `resolveIconSlug` / `loadIconSvg` API, fetches non-core SVGs from the absolute
  * xyzicon.com URL, and records how every icon was resolved so tools can return warnings.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import catalogData from '../../../apps/web/src/data/icons/catalog.json';
-import coreSvgsData from '../../../apps/web/src/data/icons/core-svgs.json';
-import type { IconEntry, VendorId } from '../../../apps/web/src/lib/catalog/types';
+import catalogData from './data/catalog.json';
+import coreSvgsData from './data/core-svgs.json';
+import { VENDOR_IDS, type IconEntry, type VendorId } from '../../../apps/web/src/lib/catalog/types';
 import type * as WebCatalog from '../../../apps/web/src/lib/catalog/index';
 import { BASE_URL } from './config.js';
 
@@ -26,7 +27,7 @@ const CORE_SVGS: Record<string, string> = coreSvgsData as Record<string, string>
 
 export const FALLBACK_ICON_ID = 'generic/client-web';
 const KNOWN_VENDORS = new Set<string>(ICON_CATALOG.map((i) => i.vendor));
-const VENDOR_WORDS = new Set(['aws', 'amazon', 'azure', 'microsoft', 'gcp', 'google', 'k8s', 'kubernetes', 'entra', 'ai', 'generic']);
+const VENDOR_WORDS = new Set(['aws', 'amazon', 'azure', 'microsoft', 'gcp', 'google', 'k8s', 'kubernetes', 'entra', 'fabric', 'dynamics', 'dynamics365', 'powerplatform', 'ai', 'generic']);
 
 const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -223,6 +224,12 @@ export function resolveIcon(raw: string): IconResolution {
   return result;
 }
 
+/** Drop-in for the web catalog's `resolveIconMatch` (used by the reused DSL parser for warnings). */
+export function resolveIconMatch(raw: string): { entry: IconEntry; match: IconMatch } {
+  const { entry, match } = resolveIcon(raw);
+  return { entry, match };
+}
+
 /** Drop-in for the web catalog's `resolveIconSlug` (used by the reused parser/importer/exporter). */
 export function resolveIconSlug(raw: string): IconEntry {
   return resolveIcon(raw).entry;
@@ -316,15 +323,19 @@ export function getCachedIconSvg(id: string): string | null {
 }
 
 export function getVendorCounts(): Record<VendorId, number> {
-  const counts: Record<VendorId, number> = { aws: 0, azure: 0, gcp: 0, k8s: 0, entra: 0, ai: 0, generic: 0 };
+  const counts = Object.fromEntries(VENDOR_IDS.map((v) => [v, 0])) as Record<VendorId, number>;
   for (const icon of ICON_CATALOG) counts[icon.vendor] = (counts[icon.vendor] ?? 0) + 1;
   return counts;
 }
 
 // Compile-time guard: the functions the reused web modules import from `../catalog` must keep the
 // web catalog's signatures, otherwise the build-time redirect would silently break them.
-const _webCatalogContract: Pick<typeof WebCatalog, 'resolveIconSlug' | 'loadIconSvg' | 'getIconById' | 'getCachedIconSvg' | 'getVendorCounts'> = {
+const _webCatalogContract: Pick<
+  typeof WebCatalog,
+  'resolveIconSlug' | 'resolveIconMatch' | 'loadIconSvg' | 'getIconById' | 'getCachedIconSvg' | 'getVendorCounts'
+> = {
   resolveIconSlug,
+  resolveIconMatch,
   loadIconSvg,
   getIconById,
   getCachedIconSvg,

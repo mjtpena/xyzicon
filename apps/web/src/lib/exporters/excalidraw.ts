@@ -191,7 +191,8 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
     nodeRectById.get(src.id)?.boundElements.push({ id: edgeElId, type: 'arrow' });
     nodeRectById.get(tgt.id)?.boundElements.push({ id: edgeElId, type: 'arrow' });
 
-    elements.push({
+    const labelElId = `edgelbl_${edge.id}`;
+    const arrowEl = {
       ...baseProps(edgeElId, sx, sy, Math.abs(dx), Math.abs(dy)),
       type: 'arrow',
       strokeColor: stroke,
@@ -204,11 +205,14 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
       endBinding: { elementId: `node_${tgt.id}`, focus: 0, gap: 4 },
       startArrowhead: edge.bidirectional ? 'arrow' : null,
       endArrowhead: 'arrow',
-    });
+    };
+    elements.push(arrowEl);
 
     if (edge.label) {
+      // Bound label: Excalidraw keeps it centred on the arrow when either end moves.
+      arrowEl.boundElements.push({ id: labelElId, type: 'text' });
       elements.push({
-        ...baseProps(`edgelbl_${edge.id}`, sx + dx / 2 - 44, sy + dy / 2 - 12, 88, 18),
+        ...baseProps(labelElId, sx + dx / 2 - 44, sy + dy / 2 - 12, 88, 18),
         type: 'text',
         text: edge.label,
         fontSize: 11,
@@ -216,7 +220,7 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
         textAlign: 'center',
         verticalAlign: 'middle',
         strokeColor: stroke,
-        containerId: null,
+        containerId: edgeElId,
         originalText: edge.label,
         lineHeight: 1.2,
       });

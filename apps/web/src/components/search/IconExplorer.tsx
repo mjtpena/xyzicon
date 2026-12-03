@@ -15,6 +15,7 @@ import {
   getVendorCounts,
   loadIconSvg,
   searchIcons,
+  VENDOR_IDS,
   VENDOR_META,
   type IconEntry,
   type VendorId,
@@ -34,7 +35,7 @@ interface IconExplorerProps {
 
 type Toast = { msg: string; kind: 'success' | 'error' };
 
-const VENDORS: Array<VendorId | 'all'> = ['all', 'aws', 'azure', 'gcp', 'k8s', 'ai', 'entra', 'generic'];
+const VENDORS: Array<VendorId | 'all'> = ['all', ...VENDOR_IDS];
 const ALL = 'all';
 const NO_LIMIT = Number.MAX_SAFE_INTEGER;
 const PNG_SIZE = 512;

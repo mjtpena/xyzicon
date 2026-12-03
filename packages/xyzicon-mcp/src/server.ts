@@ -83,7 +83,7 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
     'list_vendors',
     {
       title: 'List icon vendors',
-      description: 'List the icon vendors (aws, azure, gcp, k8s, entra, ai, generic) with icon counts and categories.',
+      description: 'List the icon vendors (aws, azure, gcp, k8s, ai, entra, fabric, dynamics365, powerplatform, generic) with icon counts and categories.',
       inputSchema: {},
       annotations: READ_ONLY,
     },

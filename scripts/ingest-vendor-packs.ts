@@ -10,6 +10,7 @@
  *   - apps/web/src/data/icons/search-index.json     (slim, bundled search index — see SEARCH_INDEX_FORMAT)
  *   - apps/web/public/catalog/<vendor>.json         (lazy per-vendor pack: full entries + inlined core SVGs)
  *   - packages/xyzicon-mcp/src/data/catalog.json    (full catalog for the MCP server)
+ *   - packages/xyzicon-mcp/src/data/core-svgs.json  (inlined core SVGs for the MCP server)
  *
  * The web app bundles only the slim index, so the home page never ships SVG
  * markup; Studio and the exporters fetch a vendor pack the first time they
@@ -110,6 +111,26 @@ const WELL_KNOWN_ALIASES: Record<string, string[]> = {
   'gcp/apigee-api-management': ['apigee', 'api-gateway-gcp'],
   // Entra
   'entra/microsoft-entra-id': ['entra-id', 'azure-ad', 'aad', 'sso', 'idp'],
+  // Microsoft Fabric
+  'fabric/lakehouse': ['onelake', 'fabric-lakehouse', 'delta-lake'],
+  'fabric/data-warehouse': ['fabric-warehouse', 'warehouse'],
+  'fabric/eventstream': ['fabric-eventstream', 'event-stream'],
+  'fabric/event-house': ['eventhouse', 'fabric-eventhouse'],
+  'fabric/kql-database': ['kusto', 'kql', 'adx', 'azure-data-explorer'],
+  'fabric/notebook': ['fabric-notebook', 'spark-notebook'],
+  'fabric/pipeline': ['fabric-pipeline', 'data-pipeline'],
+  'fabric/semantic-model': ['power-bi-dataset', 'dataset', 'semantic-model'],
+  'fabric/report': ['power-bi-report', 'powerbi', 'power-bi'],
+  'fabric/data-agent': ['fabric-data-agent'],
+  // Dynamics 365 & Power Platform
+  'dynamics365/dynamics-365': ['d365', 'dynamics', 'crm', 'erp'],
+  'dynamics365/sales': ['d365-sales', 'dynamics-crm'],
+  'dynamics365/customer-services': ['d365-customer-service', 'customer-service'],
+  'dynamics365/business-central': ['d365-business-central', 'bc'],
+  'powerplatform/power-apps': ['powerapps', 'canvas-app', 'model-driven-app'],
+  'powerplatform/power-automate': ['flow', 'microsoft-flow', 'powerautomate'],
+  'powerplatform/dataverse': ['cds', 'common-data-service'],
+  'powerplatform/copilot-studio': ['power-virtual-agents', 'pva', 'copilot'],
 };
 
 const CORE_SLUGS = new Set([
@@ -138,6 +159,8 @@ const CORE_SLUGS = new Set([
   'entra/microsoft-entra-id', 'entra/microsoft-entra-id-governance',
   'entra/microsoft-entra-private-access', 'entra/microsoft-entra-verified-id',
 ]);
+
+const INLINED_VENDORS = new Set<VendorId>(['entra', 'fabric', 'dynamics365', 'powerplatform']);
 
 function slugify(input: string): string {
   return input
@@ -366,6 +389,59 @@ function collectLegacyIcons(): Array<{
     });
   }
 
+  // 5. Microsoft Fabric — item icons only (the pack also ships ~500 generic Fluent UI glyphs)
+  const fabricDir = path.join(LEGACY_ROOT, 'fabric');
+  const fabricCategory = (slug: string): string => {
+    if (/event|kql|real-time|streaming|activator/.test(slug)) return 'Real-Time Intelligence';
+    if (/report|dashboard|scorecard|semantic-model|metric|datamart|exploration|app/.test(slug)) return 'Power BI';
+    if (/warehouse|sql|mirrored|database/.test(slug)) return 'Data Warehouse & Databases';
+    if (/pipeline|dataflow|copy-job|data-factory|connector/.test(slug)) return 'Data Factory';
+    if (/agent/.test(slug)) return 'AI Agents';
+    if (/lakehouse|notebook|spark|environment|experiment|model|graph|function|variable/.test(slug)) return 'Data Engineering & Science';
+    return 'Fabric Platform';
+  };
+  for (const file of walkSvgs(fabricDir)) {
+    const base = path.basename(file, '.svg');
+    const m = base.match(/^(.+)_(\d+)_item$/);
+    if (!m) continue;
+    const slug = slugify(m[1].replace(/_/g, '-'));
+    if (!slug || slug === 'generic-placeholder') continue;
+    register({
+      vendor: 'fabric',
+      slug,
+      name: `Fabric ${titleCase(slug)}`,
+      category: fabricCategory(slug),
+      rawPath: file,
+      priority: Number(m[2]), // prefer the largest (64px) artwork
+      fallbackColor: '#117865',
+    });
+  }
+
+  // 6. Dynamics 365 and 7. Power Platform — `<CamelName>_scalable.svg` product icons
+  const camelSlug = (name: string) =>
+    slugify(name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2').replace(/([a-zA-Z])(\d)/g, '$1-$2'));
+  for (const [vendor, dir, prefix, category, color] of [
+    ['dynamics365', 'dynamics365', 'Dynamics 365', 'Business Applications', '#0B53CE'],
+    ['powerplatform', 'powerplatform', '', 'Low-Code & Copilot', '#742774'],
+  ] as const) {
+    for (const file of walkSvgs(path.join(LEGACY_ROOT, dir))) {
+      const base = path.basename(file, '.svg').replace(/_scalable$/i, '');
+      const slug = camelSlug(base);
+      if (!slug || slug.length < 2) continue;
+      const title = titleCase(slug).replace(/\bAi\b/g, 'AI');
+      const isFamily = slug === 'dynamics-365' || slug === 'power-platform';
+      register({
+        vendor,
+        slug,
+        name: isFamily || !prefix ? title : `${prefix} ${title}`,
+        category,
+        rawPath: file,
+        priority: 10,
+        fallbackColor: color,
+      });
+    }
+  }
+
   return Array.from(picked.values());
 }
 
@@ -401,7 +477,7 @@ function main() {
     });
   }
 
-  // 2. Ingest deduplicated legacy official vendor icons (aws, azure, gcp, entra)
+  // 2. Ingest deduplicated official vendor icons (aws, azure, gcp, entra, fabric, dynamics365, powerplatform)
   const legacyItems = collectLegacyIcons();
   let migratedCount = 0;
 
@@ -420,7 +496,8 @@ function main() {
     const slugTokens = item.slug.split('-').filter((t) => t.length > 1);
     const isCore = CORE_SLUGS.has(id);
 
-    if (isCore || item.vendor === 'entra') {
+    // Small official product sets are inlined into their vendor pack so they render without extra fetches.
+    if (isCore || INLINED_VENDORS.has(item.vendor)) {
       coreSvgs[id] = optimized;
     }
 
@@ -484,6 +561,7 @@ function main() {
   const mcpDataDir = path.join(ROOT, 'packages', 'xyzicon-mcp', 'src', 'data');
   fs.mkdirSync(mcpDataDir, { recursive: true });
   fs.writeFileSync(path.join(mcpDataDir, 'catalog.json'), JSON.stringify(catalog, null, 2), 'utf8');
+  fs.writeFileSync(path.join(mcpDataDir, 'core-svgs.json'), JSON.stringify(coreSvgs), 'utf8');
 
   // Summary by vendor
   const counts: Record<string, number> = {};
