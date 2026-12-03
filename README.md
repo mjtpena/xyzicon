@@ -13,6 +13,7 @@
 | `workers/license-webhook` | Zero-cost Cloudflare Worker handling signed Lemon Squeezy & Stripe webhooks to mint offline Ed25519 Pro licenses and email 1-click `#activate=` links via Resend. |
 | `scripts/` | Icon catalog ingestion (`ingest-vendor-packs.ts`) and Ed25519 license minting/keypair generation (`generate-license-key.ts`). |
 | `stencils/` & `tools/` | Hand-drawn conceptual stencil artwork modules and QA pipeline. |
+| `wwwroot/` | Source assets only: raw vendor icon packs (`icons/`), generated stencil packs (`stencils/`), and provider metadata (`data/`, from `generate-metadata.py`). Nothing here is served directly. |
 
 ## Quick Start
 
@@ -25,22 +26,33 @@
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm run sync:icons   # generates apps/web/public/icons and apps/web/public/catalog (git-ignored)
 pnpm dev
 ```
 
 ### Typecheck, Tests & Production Build
 
 ```bash
-pnpm run typecheck
-pnpm run test:core
+pnpm run typecheck                  # tsc for apps/web and packages/xyzicon-mcp
+pnpm --filter @xyzicon/web check    # astro check
+pnpm test                           # web unit tests + node --test tools/*.test.mjs
+pnpm run stencils:check             # generated stencil packs are up to date
 pnpm run build
 ```
+
+CI (`.github/workflows/deploy.yml`) runs all of the above before deploying to GitHub Pages.
 
 ### Syncing the Icon Catalog
 
 ```bash
 pnpm run sync:icons
 ```
+
+`scripts/ingest-vendor-packs.ts` writes three outputs:
+
+- `apps/web/public/icons/<vendor>/<slug>.svg` — optimized standalone SVGs.
+- `apps/web/src/data/icons/search-index.json` — the slim index (id, name, category, aliases, tags, color) that is bundled into the site for instant search.
+- `apps/web/public/catalog/<vendor>.json` — per-vendor packs with full entries and inlined core SVGs, fetched lazily by `loadIconSvg` / `loadVendorCatalog` in `apps/web/src/lib/catalog`.
 
 ## Using `@xyzicon/mcp` with AI Coding Agents
 
@@ -59,16 +71,21 @@ Add to your `mcpServers.json` (Claude Desktop, Cursor, or Antigravity):
 
 Set `XYZICON_BASE_URL` if testing against a local or staging web instance.
 
-## Pro Licensing (Offline Ed25519)
+## Selling Pro: launch checklist
 
-Generate a production Ed25519 keypair:
+Checkout is a Stripe Payment Link. The Cloudflare Worker in `workers/license-webhook` mints an offline Ed25519 key when Stripe reports a payment and emails it with Resend; the site verifies keys in the browser. CI refuses to deploy `main` without a checkout URL and a non-dev public key (`scripts/check-release-config.mjs`).
 
-```bash
-pnpm run mint:license -- --init
-```
+1. **Keys.** `pnpm run mint:license -- --init` prints a keypair. Store the private key only in the worker (`wrangler secret put XYZICON_LICENSE_PRIVATE_KEY`) and a password manager; put the public key in the GitHub variable `PUBLIC_LICENSE_PUBKEY`.
+2. **Email.** Verify `xyzicon.com` in Resend (SPF/DKIM), make sure `support@xyzicon.com` receives mail, then `wrangler secret put RESEND_API_KEY`.
+3. **Worker.** In `workers/license-webhook`: `npx wrangler deploy`. The `LICENSE_KV` namespace id is already in `wrangler.toml`.
+4. **Stripe webhook.** Add an endpoint `https://<worker>/webhook/stripe` for `checkout.session.completed` and `charge.refunded`, then `wrangler secret put STRIPE_WEBHOOK_SECRET` with its signing secret.
+5. **Stripe Payment Link.** Set *After payment → Redirect* to `https://xyzicon.com/thanks`, turn on email receipts (Settings → Customer emails), and require the customer's email.
+6. **GitHub variables.** `PUBLIC_CHECKOUT_URL` (the Payment Link), `PUBLIC_LICENSE_PUBKEY`, and `PUBLIC_LICENSE_API_URL` (the worker URL, enables "Resend my key" and refund revocation). Re-run the deploy workflow.
+7. **Test purchase.** In Stripe test mode (or a live purchase you refund), check the email arrives, the unlock link activates Pro, `/pricing` → "Resend my key" works, and a full refund revokes the key within a day.
 
-- Set `PUBLIC_LICENSE_PUBKEY` (and `PUBLIC_CHECKOUT_URL`) in GitHub Actions repository variables for `apps/web`.
-- Set `XYZICON_LICENSE_PRIVATE_KEY`, `LEMONSQUEEZY_WEBHOOK_SECRET`, `STRIPE_WEBHOOK_SECRET`, and `RESEND_API_KEY` via `wrangler secret put` in `workers/license-webhook`.
+Lemon Squeezy is also supported (`/webhook/lemonsqueezy`, events `order_created` + `order_refunded`, secret `LEMONSQUEEZY_WEBHOOK_SECRET`). Run `pnpm run test:worker` for the worker's unit tests. To hand-mint a customer key: `XYZICON_LICENSE_PRIVATE_KEY=... PUBLIC_LICENSE_PUBKEY=... pnpm run mint:license -- --email buyer@example.com`.
+
+Commercial details (seller, ABN, refund window, support address, price) live in `apps/web/src/lib/site.ts` and feed `/pricing`, `/terms`, `/privacy`, `/refunds` and `/thanks`.
 
 ## License & Disclaimer
 
@@ -76,5 +93,5 @@ This project is licensed under the MIT License. See [LICENSE](LICENSE) for detai
 
 ## Contact
 
-Michael John Peña — michael.pena@playtimesolutions.com.au
-Project Link: [https://github.com/mjtpena/cloudicons](https://github.com/mjtpena/cloudicons)
+Support: support@xyzicon.com • Operated by Datachain Consulting Pty Ltd (ABN 31 639 915 781), Sydney, Australia
+Project Link: [https://github.com/mjtpena/xyzicon](https://github.com/mjtpena/xyzicon)

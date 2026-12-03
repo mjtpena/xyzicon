@@ -1,0 +1,32 @@
+---
+import LegalLayout from '../layouts/LegalLayout.astro';
+import { SITE, SUPPORT_MAILTO } from '../lib/site';
+---
+
+<LegalLayout
+  title="Refund Policy"
+  description={`XYZ Architect Pro comes with a ${SITE.refundDays}-day money-back guarantee, no questions asked.`}
+  canonicalPath="/refunds"
+>
+  <h2>{SITE.refundDays}-day money-back guarantee</h2>
+  <p>
+    If XYZ Architect Pro isn’t right for you, email <a href={SUPPORT_MAILTO}>{SITE.supportEmail}</a> within
+    <strong>{SITE.refundDays} days</strong> of your purchase from the address you bought with (or include your receipt). We’ll
+    refund the full amount to your original payment method. You don’t need to give a reason.
+  </p>
+
+  <h2>What happens next</h2>
+  <ul>
+    <li>Refunds are processed through Stripe and usually reach your account within 5–10 business days, depending on your bank.</li>
+    <li>Once a purchase is fully refunded, its license key stops working and Pro features are locked again. Diagrams and files you already exported are not affected.</li>
+  </ul>
+
+  <h2>After {SITE.refundDays} days</h2>
+  <p>
+    Outside the guarantee period we don’t offer refunds for change of mind. You still have your rights under the Australian
+    Consumer Law, including a refund or remedy if the product has a major failure. If something isn’t working, email us first;
+    we’d rather fix it.
+  </p>
+
+  <p>See also the <a href="/terms">Terms of Sale &amp; License</a>.</p>
+</LegalLayout>

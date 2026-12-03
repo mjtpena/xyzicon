@@ -40,15 +40,34 @@ jobs:
       - name: Sync & normalize icon catalog
         run: pnpm run sync:icons
 
-      - name: Typecheck & run core unit tests
+      - name: Typecheck (tsc + astro check)
         run: |
           pnpm run typecheck
-          pnpm run test:core
+          pnpm --filter @xyzicon/web check
+
+      - name: Unit tests (web core, stencil tools, worker, MCP)
+        run: |
+          pnpm --filter @xyzicon/web test
+          node --test tools/*.test.mjs
+          pnpm run test:worker
+          pnpm --filter @xyzicon/mcp test
+
+      - name: Verify generated stencils are up to date
+        run: pnpm run stencils:check
+
+      - name: Check production payment config
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          PUBLIC_CHECKOUT_URL: ${{ vars.PUBLIC_CHECKOUT_URL }}
+          PUBLIC_LICENSE_PUBKEY: ${{ vars.PUBLIC_LICENSE_PUBKEY }}
+          PUBLIC_LICENSE_API_URL: ${{ vars.PUBLIC_LICENSE_API_URL }}
+        run: node scripts/check-release-config.mjs
 
       - name: Build static site & MCP server
         env:
           PUBLIC_CHECKOUT_URL: ${{ vars.PUBLIC_CHECKOUT_URL }}
           PUBLIC_LICENSE_PUBKEY: ${{ vars.PUBLIC_LICENSE_PUBKEY }}
+          PUBLIC_LICENSE_API_URL: ${{ vars.PUBLIC_LICENSE_API_URL }}
         run: pnpm run build
 
       - name: Ensure GitHub Pages files exist

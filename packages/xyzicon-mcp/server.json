@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.xyzicon/mcp",
+  "title": "XYZ Architecture Studio MCP",
+  "description": "Search 1,700+ official AWS, Azure, GCP, Kubernetes & AI icons, generate shareable 2D/3D isometric architecture diagrams, and load 24 production reference blueprints.",
+  "version": "1.0.0",
+  "websiteUrl": "https://xyzicon.com",
+  "repository": {
+    "url": "https://github.com/mjtpena/xyzicon",
+    "source": "github",
+    "subfolder": "packages/xyzicon-mcp"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@xyzicon/mcp",
+      "version": "1.0.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

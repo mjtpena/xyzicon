@@ -1,17 +1,17 @@
 {
   "name": "@xyzicon/mcp",
   "version": "1.0.0",
-  "description": "Model Context Protocol server for XYZ Architecture Studio (xyzicon.com) — search cloud & AI icons, generate 2D/3D isometric architecture diagrams, and load reference blueprints.",
+  "description": "Model Context Protocol server for XYZ Architecture Studio (xyzicon.com) — search cloud & AI icons, get icon SVGs, import Terraform/Bicep/Compose/Mermaid, validate DSL, render SVG, and generate 2D/3D isometric architecture diagrams from 24 reference blueprints.",
   "license": "MIT",
   "author": "Michael John Peña",
   "homepage": "https://xyzicon.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mjtpena/cloudicons.git",
+    "url": "https://github.com/mjtpena/xyzicon.git",
     "directory": "packages/xyzicon-mcp"
   },
   "bugs": {
-    "url": "https://github.com/mjtpena/cloudicons/issues"
+    "url": "https://github.com/mjtpena/xyzicon/issues"
   },
   "keywords": [
     "mcp",
@@ -35,25 +35,33 @@
   "bin": {
     "xyzicon-mcp": "./dist/index.js"
   },
-  "main": "./dist/index.js",
+  "main": "./dist/server.js",
+  "exports": {
+    ".": "./dist/server.js",
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node scripts/build.mjs && node --test \"test/*.test.mjs\"",
     "prepublishOnly": "npm run build",
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.10.2",
+    "@modelcontextprotocol/sdk": "^1.17.0",
     "lz-string": "^1.5.0",
-    "zod": "^3.24.2"
+    "zod": "^3.24.2",
+    "elkjs": "^0.9.3"
   },
   "devDependencies": {
     "@types/lz-string": "^1.5.0",
     "@types/node": "^22.13.4",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "esbuild": "^0.25.0"
   }
 }

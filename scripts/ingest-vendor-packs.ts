@@ -6,9 +6,15 @@
  * AND merges curated Kubernetes, AI/Agentic, and Generic primitives from `scripts/seed-icons.ts`.
  *
  * Outputs:
- *   - apps/web/public/icons/<vendor>/<slug>.svg   (optimized standalone SVGs)
- *   - apps/web/src/data/icons/catalog.json        (lightweight searchable index)
- *   - apps/web/src/data/icons/core-svgs.json      (inlined SVGs for instant 0ms Studio & Blueprints)
+ *   - apps/web/public/icons/<vendor>/<slug>.svg     (optimized standalone SVGs)
+ *   - apps/web/src/data/icons/search-index.json     (slim, bundled search index — see SEARCH_INDEX_FORMAT)
+ *   - apps/web/public/catalog/<vendor>.json         (lazy per-vendor pack: full entries + inlined core SVGs)
+ *   - packages/xyzicon-mcp/src/data/catalog.json    (full catalog for the MCP server)
+ *   - packages/xyzicon-mcp/src/data/core-svgs.json  (inlined core SVGs for the MCP server)
+ *
+ * The web app bundles only the slim index, so the home page never ships SVG
+ * markup; Studio and the exporters fetch a vendor pack the first time they
+ * need one of that vendor's core SVGs.
  */
 
 import fs from 'node:fs';
@@ -34,6 +40,15 @@ const ROOT = process.cwd();
 const LEGACY_ROOT = path.join(ROOT, 'wwwroot', 'icons');
 const PUBLIC_ICONS_DIR = path.join(ROOT, 'apps', 'web', 'public', 'icons');
 const DATA_ICONS_DIR = path.join(ROOT, 'apps', 'web', 'src', 'data', 'icons');
+const PUBLIC_CATALOG_DIR = path.join(ROOT, 'apps', 'web', 'public', 'catalog');
+
+/**
+ * Row layout of `search-index.json` → `icons[]`. Keep in sync with
+ * `apps/web/src/lib/catalog/index.ts`. `vendor` and `slug` come from `id`, and
+ * `svgUrl` is always `/icons/<id>.svg`, so they are not stored.
+ */
+export const SEARCH_INDEX_FORMAT = ['id', 'name', 'category', 'aliases', 'tags', 'dominantColor', 'core'] as const;
+export type SearchIndexRow = [string, string, string, string[], string[], string, 0 | 1];
 
 const WELL_KNOWN_ALIASES: Record<string, string[]> = {
   // AWS
@@ -96,6 +111,26 @@ const WELL_KNOWN_ALIASES: Record<string, string[]> = {
   'gcp/apigee-api-management': ['apigee', 'api-gateway-gcp'],
   // Entra
   'entra/microsoft-entra-id': ['entra-id', 'azure-ad', 'aad', 'sso', 'idp'],
+  // Microsoft Fabric
+  'fabric/lakehouse': ['onelake', 'fabric-lakehouse', 'delta-lake'],
+  'fabric/data-warehouse': ['fabric-warehouse', 'warehouse'],
+  'fabric/eventstream': ['fabric-eventstream', 'event-stream'],
+  'fabric/event-house': ['eventhouse', 'fabric-eventhouse'],
+  'fabric/kql-database': ['kusto', 'kql', 'adx', 'azure-data-explorer'],
+  'fabric/notebook': ['fabric-notebook', 'spark-notebook'],
+  'fabric/pipeline': ['fabric-pipeline', 'data-pipeline'],
+  'fabric/semantic-model': ['power-bi-dataset', 'dataset', 'semantic-model'],
+  'fabric/report': ['power-bi-report', 'powerbi', 'power-bi'],
+  'fabric/data-agent': ['fabric-data-agent'],
+  // Dynamics 365 & Power Platform
+  'dynamics365/dynamics-365': ['d365', 'dynamics', 'crm', 'erp'],
+  'dynamics365/sales': ['d365-sales', 'dynamics-crm'],
+  'dynamics365/customer-services': ['d365-customer-service', 'customer-service'],
+  'dynamics365/business-central': ['d365-business-central', 'bc'],
+  'powerplatform/power-apps': ['powerapps', 'canvas-app', 'model-driven-app'],
+  'powerplatform/power-automate': ['flow', 'microsoft-flow', 'powerautomate'],
+  'powerplatform/dataverse': ['cds', 'common-data-service'],
+  'powerplatform/copilot-studio': ['power-virtual-agents', 'pva', 'copilot'],
 };
 
 const CORE_SLUGS = new Set([
@@ -124,6 +159,8 @@ const CORE_SLUGS = new Set([
   'entra/microsoft-entra-id', 'entra/microsoft-entra-id-governance',
   'entra/microsoft-entra-private-access', 'entra/microsoft-entra-verified-id',
 ]);
+
+const INLINED_VENDORS = new Set<VendorId>(['entra', 'fabric', 'dynamics365', 'powerplatform']);
 
 function slugify(input: string): string {
   return input
@@ -200,7 +237,10 @@ function optimizeSvg(rawSvg: string, uniqueId: string): string {
 function walkSvgs(dir: string): string[] {
   const results: string[] = [];
   if (!fs.existsSync(dir)) return results;
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  // Sort so the first-registered duplicate (and thus dominantColor) is the same on every OS.
+  const entries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   for (const entry of entries) {
     if (entry.name.startsWith('.') || entry.name === '__MACOSX') continue;
     const full = path.join(dir, entry.name);
@@ -349,6 +389,59 @@ function collectLegacyIcons(): Array<{
     });
   }
 
+  // 5. Microsoft Fabric — item icons only (the pack also ships ~500 generic Fluent UI glyphs)
+  const fabricDir = path.join(LEGACY_ROOT, 'fabric');
+  const fabricCategory = (slug: string): string => {
+    if (/event|kql|real-time|streaming|activator/.test(slug)) return 'Real-Time Intelligence';
+    if (/report|dashboard|scorecard|semantic-model|metric|datamart|exploration|app/.test(slug)) return 'Power BI';
+    if (/warehouse|sql|mirrored|database/.test(slug)) return 'Data Warehouse & Databases';
+    if (/pipeline|dataflow|copy-job|data-factory|connector/.test(slug)) return 'Data Factory';
+    if (/agent/.test(slug)) return 'AI Agents';
+    if (/lakehouse|notebook|spark|environment|experiment|model|graph|function|variable/.test(slug)) return 'Data Engineering & Science';
+    return 'Fabric Platform';
+  };
+  for (const file of walkSvgs(fabricDir)) {
+    const base = path.basename(file, '.svg');
+    const m = base.match(/^(.+)_(\d+)_item$/);
+    if (!m) continue;
+    const slug = slugify(m[1].replace(/_/g, '-'));
+    if (!slug || slug === 'generic-placeholder') continue;
+    register({
+      vendor: 'fabric',
+      slug,
+      name: `Fabric ${titleCase(slug)}`,
+      category: fabricCategory(slug),
+      rawPath: file,
+      priority: Number(m[2]), // prefer the largest (64px) artwork
+      fallbackColor: '#117865',
+    });
+  }
+
+  // 6. Dynamics 365 and 7. Power Platform — `<CamelName>_scalable.svg` product icons
+  const camelSlug = (name: string) =>
+    slugify(name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2').replace(/([a-zA-Z])(\d)/g, '$1-$2'));
+  for (const [vendor, dir, prefix, category, color] of [
+    ['dynamics365', 'dynamics365', 'Dynamics 365', 'Business Applications', '#0B53CE'],
+    ['powerplatform', 'powerplatform', '', 'Low-Code & Copilot', '#742774'],
+  ] as const) {
+    for (const file of walkSvgs(path.join(LEGACY_ROOT, dir))) {
+      const base = path.basename(file, '.svg').replace(/_scalable$/i, '');
+      const slug = camelSlug(base);
+      if (!slug || slug.length < 2) continue;
+      const title = titleCase(slug).replace(/\bAi\b/g, 'AI');
+      const isFamily = slug === 'dynamics-365' || slug === 'power-platform';
+      register({
+        vendor,
+        slug,
+        name: isFamily || !prefix ? title : `${prefix} ${title}`,
+        category,
+        rawPath: file,
+        priority: 10,
+        fallbackColor: color,
+      });
+    }
+  }
+
   return Array.from(picked.values());
 }
 
@@ -384,7 +477,7 @@ function main() {
     });
   }
 
-  // 2. Ingest deduplicated legacy official vendor icons (aws, azure, gcp, entra)
+  // 2. Ingest deduplicated official vendor icons (aws, azure, gcp, entra, fabric, dynamics365, powerplatform)
   const legacyItems = collectLegacyIcons();
   let migratedCount = 0;
 
@@ -403,7 +496,8 @@ function main() {
     const slugTokens = item.slug.split('-').filter((t) => t.length > 1);
     const isCore = CORE_SLUGS.has(id);
 
-    if (isCore || item.vendor === 'entra') {
+    // Small official product sets are inlined into their vendor pack so they render without extra fetches.
+    if (isCore || INLINED_VENDORS.has(item.vendor)) {
       coreSvgs[id] = optimized;
     }
 
@@ -429,11 +523,45 @@ function main() {
     return a.id.localeCompare(b.id);
   });
 
-  fs.writeFileSync(path.join(DATA_ICONS_DIR, 'catalog.json'), JSON.stringify(catalog, null, 2), 'utf8');
-  fs.writeFileSync(path.join(DATA_ICONS_DIR, 'core-svgs.json'), JSON.stringify(coreSvgs), 'utf8');
+  const rows: SearchIndexRow[] = catalog.map((e) => [
+    e.id,
+    e.name,
+    e.category,
+    e.aliases,
+    e.tags,
+    e.dominantColor,
+    e.core ? 1 : 0,
+  ]);
+  fs.writeFileSync(
+    path.join(DATA_ICONS_DIR, 'search-index.json'),
+    `{"version":1,"format":${JSON.stringify(SEARCH_INDEX_FORMAT)},"icons":[\n${rows.map((r) => JSON.stringify(r)).join(',\n')}\n]}\n`,
+    'utf8'
+  );
+  // Remove the pre-split bundled files if an older checkout left them behind.
+  for (const legacy of ['catalog.json', 'core-svgs.json']) {
+    fs.rmSync(path.join(DATA_ICONS_DIR, legacy), { force: true });
+  }
+
+  fs.rmSync(PUBLIC_CATALOG_DIR, { recursive: true, force: true });
+  fs.mkdirSync(PUBLIC_CATALOG_DIR, { recursive: true });
+  const vendors = Array.from(new Set(catalog.map((e) => e.vendor))).sort();
+  for (const vendor of vendors) {
+    const icons = catalog.filter((e) => e.vendor === vendor);
+    const svgs: Record<string, string> = {};
+    for (const icon of icons) {
+      if (coreSvgs[icon.id]) svgs[icon.id] = coreSvgs[icon.id];
+    }
+    fs.writeFileSync(
+      path.join(PUBLIC_CATALOG_DIR, `${vendor}.json`),
+      JSON.stringify({ version: 1, vendor, icons, svgs }),
+      'utf8'
+    );
+  }
+
   const mcpDataDir = path.join(ROOT, 'packages', 'xyzicon-mcp', 'src', 'data');
   fs.mkdirSync(mcpDataDir, { recursive: true });
   fs.writeFileSync(path.join(mcpDataDir, 'catalog.json'), JSON.stringify(catalog, null, 2), 'utf8');
+  fs.writeFileSync(path.join(mcpDataDir, 'core-svgs.json'), JSON.stringify(coreSvgs), 'utf8');
 
   // Summary by vendor
   const counts: Record<string, number> = {};
@@ -441,7 +569,7 @@ function main() {
     counts[entry.vendor] = (counts[entry.vendor] ?? 0) + 1;
   }
   console.log(`Synced ${catalog.length} total normalized icons (${SEED_ICONS.length} seed + ${migratedCount} migrated legacy).`);
-  console.log(`Core inlined SVGs: ${Object.keys(coreSvgs).length}`);
+  console.log(`Core inlined SVGs: ${Object.keys(coreSvgs).length} (in apps/web/public/catalog/<vendor>.json)`);
   console.log('By vendor:', counts);
 }
 

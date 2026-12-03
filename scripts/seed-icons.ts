@@ -1,4 +1,6 @@
-export type VendorId = 'aws' | 'azure' | 'gcp' | 'k8s' | 'entra' | 'ai' | 'generic';
+import type { VendorId } from '../apps/web/src/lib/catalog/types.ts';
+
+export type { VendorId };
 
 export interface SeedIconDef {
   vendor: VendorId;

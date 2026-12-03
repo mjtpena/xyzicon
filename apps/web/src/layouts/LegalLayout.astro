@@ -1,0 +1,72 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import { SITE } from '../lib/site';
+
+interface Props {
+  title: string;
+  description: string;
+  canonicalPath: string;
+}
+
+const { title, description, canonicalPath } = Astro.props;
+const updated = new Date(`${SITE.legalUpdated}T00:00:00Z`).toLocaleDateString('en-AU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+---
+
+<BaseLayout title={`${title} | xyzicon.com`} description={description} canonicalPath={canonicalPath}>
+  <main class="legal mx-auto max-w-3xl px-4 py-14 sm:px-6">
+    <h1>{title}</h1>
+    <p class="legal-meta">Last updated {updated}</p>
+    <slot />
+  </main>
+</BaseLayout>
+
+<style>
+  .legal :global(h1) {
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: #fff;
+  }
+  .legal :global(.legal-meta) {
+    margin-top: 0.25rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    color: #94a3b8;
+  }
+  .legal :global(h2) {
+    margin-top: 2.25rem;
+    margin-bottom: 0.5rem;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #fff;
+  }
+  .legal :global(p),
+  .legal :global(li) {
+    font-size: 0.95rem;
+    line-height: 1.7;
+    color: #cbd5e1;
+  }
+  .legal :global(p) {
+    margin-top: 0.75rem;
+  }
+  .legal :global(ul) {
+    margin-top: 0.75rem;
+    padding-left: 1.25rem;
+    list-style: disc;
+  }
+  .legal :global(li + li) {
+    margin-top: 0.35rem;
+  }
+  .legal :global(a) {
+    color: #7dd3fc;
+    text-decoration: underline;
+  }
+  .legal :global(strong) {
+    color: #fff;
+  }
+</style>

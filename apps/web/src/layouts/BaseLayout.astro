@@ -1,5 +1,7 @@
 ---
 import '../styles/global.css';
+import { BLUEPRINTS } from '../data/blueprints';
+import { SITE, SUPPORT_MAILTO } from '../lib/site';
 
 interface Props {
   title: string;
@@ -7,6 +9,10 @@ interface Props {
   canonicalPath?: string;
   jsonLd?: Record<string, unknown> | Record<string, unknown>[];
   fullScreen?: boolean;
+  /** Site-relative path of a 1200×630 PNG (defaults to the generated site card). */
+  ogImage?: string;
+  ogImageAlt?: string;
+  noindex?: boolean;
 }
 
 const {
@@ -15,10 +21,23 @@ const {
   canonicalPath = Astro.url.pathname || '/',
   jsonLd,
   fullScreen = false,
+  ogImage = '/og-card.png',
+  ogImageAlt = 'XYZ Architecture Studio — cloud icons and 3D isometric architecture diagrams',
+  noindex = false,
 } = Astro.props;
 
 const canonicalUrl = new URL(canonicalPath, 'https://xyzicon.com').toString();
-const ogImageUrl = 'https://xyzicon.com/og-card.svg';
+const ogImageUrl = new URL(ogImage, 'https://xyzicon.com').toString();
+// Escape `<` so a "</script>" inside any JSON-LD string can't close the tag early.
+const jsonLdHtml = jsonLd ? JSON.stringify(jsonLd).replace(/</g, '\\u003c') : '';
+
+const navLinks = [
+  { href: '/#icons', label: 'Icons' },
+  { href: '/studio', label: 'Studio' },
+  { href: '/blueprints', label: 'Blueprints' },
+  { href: '/#mcp', label: 'MCP Server' },
+  { href: '/pricing', label: 'Pricing' },
+];
 ---
 
 <!doctype html>
@@ -30,6 +49,7 @@ const ogImageUrl = 'https://xyzicon.com/og-card.svg';
     <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="canonical" href={canonicalUrl} />
+    {noindex && <meta name="robots" content="noindex" />}
 
     <!-- OpenGraph -->
     <meta property="og:type" content="website" />
@@ -38,10 +58,15 @@ const ogImageUrl = 'https://xyzicon.com/og-card.svg';
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={ogImageAlt} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImageUrl} />
+    <meta name="twitter:image:alt" content={ogImageAlt} />
 
     <!-- Typography -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -52,7 +77,7 @@ const ogImageUrl = 'https://xyzicon.com/og-card.svg';
     />
 
     {jsonLd && (
-      <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+      <script type="application/ld+json" set:html={jsonLdHtml} />
     )}
   </head>
   <body class="min-h-screen bg-[#090B10] text-slate-100 antialiased">
@@ -66,12 +91,10 @@ const ogImageUrl = 'https://xyzicon.com/og-card.svg';
             <span>xyzicon<span class="text-sky-400">.com</span></span>
           </a>
 
-          <nav class="hidden items-center gap-6 text-sm text-slate-300 md:flex">
-            <a href="/#icons" class="transition hover:text-white">Icons</a>
-            <a href="/studio" class="transition hover:text-white">Studio</a>
-            <a href="/blueprints" class="transition hover:text-white">Blueprints</a>
-            <a href="/#mcp" class="transition hover:text-white">MCP Server</a>
-            <a href="/pricing" class="transition hover:text-white">Pricing</a>
+          <nav aria-label="Primary" class="hidden items-center gap-6 text-sm text-slate-300 md:flex">
+            {navLinks.map((link) => (
+              <a href={link.href} class="transition hover:text-white">{link.label}</a>
+            ))}
           </nav>
 
           <div class="flex items-center gap-2.5">
@@ -87,8 +110,38 @@ const ogImageUrl = 'https://xyzicon.com/og-card.svg';
             >
               Launch Studio →
             </a>
+            <button
+              type="button"
+              id="mobile-nav-toggle"
+              class="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 transition hover:border-white/20 md:hidden"
+              aria-controls="mobile-nav"
+              aria-expanded="false"
+              aria-label="Open menu"
+            >
+              <svg data-icon="open" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+              <svg data-icon="close" class="hidden" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
           </div>
         </div>
+        <nav
+          id="mobile-nav"
+          aria-label="Primary (mobile)"
+          class="hidden border-t border-white/8 bg-[#090B10]/95 md:hidden"
+        >
+          <ul class="mx-auto flex max-w-7xl flex-col px-4 py-2 text-sm text-slate-200 sm:px-6">
+            {navLinks.map((link) => (
+              <li>
+                <a href={link.href} class="block rounded-lg px-2 py-2.5 transition hover:bg-white/5 hover:text-white">
+                  {link.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </header>
     )}
 
@@ -96,7 +149,7 @@ const ogImageUrl = 'https://xyzicon.com/og-card.svg';
 
     {!fullScreen && (
       <footer class="mt-20 border-t border-white/8 bg-[#0B0E14] py-12 text-sm text-slate-400">
-        <div class="mx-auto grid max-w-7xl gap-8 px-4 sm:grid-cols-4 sm:px-6">
+        <div class="mx-auto grid max-w-7xl gap-8 px-4 sm:grid-cols-5 sm:px-6">
           <div class="sm:col-span-2">
             <div class="mb-2 flex items-center gap-2 font-mono text-sm font-bold text-white">
               <span class="flex h-6 w-6 items-center justify-center rounded bg-sky-400/15 text-xs text-sky-400 ring-1 ring-sky-400/30">
@@ -122,16 +175,49 @@ const ogImageUrl = 'https://xyzicon.com/og-card.svg';
             <div class="mb-2 font-mono text-xs font-semibold uppercase text-slate-300">Product</div>
             <ul class="space-y-1.5 text-xs">
               <li><a href="/studio" class="hover:text-white">XYZ Studio</a></li>
-              <li><a href="/blueprints" class="hover:text-white">24 Reference Blueprints</a></li>
-              <li><a href="/pricing" class="hover:text-white">$49 Architect Pro</a></li>
+              <li><a href="/blueprints" class="hover:text-white">{BLUEPRINTS.length} Reference Blueprints</a></li>
+              <li><a href="/pricing" class="hover:text-white">${SITE.proPriceUsd} Architect Pro</a></li>
               <li><a href="/#mcp" class="hover:text-white">@xyzicon/mcp Server</a></li>
+            </ul>
+          </div>
+          <div>
+            <div class="mb-2 font-mono text-xs font-semibold uppercase text-slate-300">Support &amp; Legal</div>
+            <ul class="space-y-1.5 text-xs">
+              <li><a href={SUPPORT_MAILTO} class="hover:text-white">{SITE.supportEmail}</a></li>
+              <li><a href="/pricing#activate" class="hover:text-white">Activate or resend a license</a></li>
+              <li><a href="/terms" class="hover:text-white">Terms of Sale &amp; License</a></li>
+              <li><a href="/privacy" class="hover:text-white">Privacy Policy</a></li>
+              <li><a href="/refunds" class="hover:text-white">Refund Policy</a></li>
             </ul>
           </div>
         </div>
         <div class="mx-auto mt-10 max-w-7xl border-t border-white/8 px-4 pt-6 font-mono text-[11px] text-slate-500 sm:px-6">
-          © {new Date().getFullYear()} xyzicon.com • 100% Client-Side Spatial Engine • Zero Telemetry
+          © {new Date().getFullYear()} {SITE.seller.legalName} (ABN {SITE.seller.abn}) • xyzicon.com • Runs in your browser • No analytics or tracking cookies
         </div>
       </footer>
     )}
+    <script>
+      const toggle = document.getElementById('mobile-nav-toggle');
+      const menu = document.getElementById('mobile-nav');
+      if (toggle && menu) {
+        const setOpen = (open: boolean) => {
+          menu.classList.toggle('hidden', !open);
+          toggle.setAttribute('aria-expanded', String(open));
+          toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+          toggle.querySelector('[data-icon="open"]')?.classList.toggle('hidden', open);
+          toggle.querySelector('[data-icon="close"]')?.classList.toggle('hidden', !open);
+        };
+        toggle.addEventListener('click', () => setOpen(menu.classList.contains('hidden')));
+        menu.addEventListener('click', (e) => {
+          if ((e.target as HTMLElement).closest('a')) setOpen(false);
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && !menu.classList.contains('hidden')) {
+            setOpen(false);
+            toggle.focus();
+          }
+        });
+      }
+    </script>
   </body>
 </html>

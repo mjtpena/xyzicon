@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { Box, Check, Code2, Copy, Image as ImageIcon, Layers } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Box, Check, Code2, Copy, Image as ImageIcon, Layers } from 'lucide-react';
 import type { IconEntry } from '../../lib/catalog/types';
 import { svgToReactJsx } from '../../lib/catalog/jsx';
 import { buildIsoPlinth } from '../../lib/isometric/math';
+import { copyPng, copyText, describeError, toPascalCase } from './clipboard';
 
 interface IconDetailActionsProps {
   icon: IconEntry;
@@ -11,70 +12,80 @@ interface IconDetailActionsProps {
 
 const SIZES = [32, 64, 128, 256] as const;
 
+type Toast = { msg: string; kind: 'success' | 'error' };
+
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#090B10]';
+
+/** Public origin for copied snippets: the configured Astro `site`, else the current origin. */
+function siteOrigin(): string {
+  // Astro exposes the configured `site` as import.meta.env.SITE (typed loosely: no astro/client types here).
+  const site = (import.meta as ImportMeta & { env?: { SITE?: string } }).env?.SITE;
+  if (site) {
+    try {
+      return new URL(site).origin;
+    } catch {
+      // fall through
+    }
+  }
+  return window.location.origin;
+}
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
 export const IconDetailActions: React.FC<IconDetailActionsProps> = ({ icon, svgInline }) => {
   const [size, setSize] = useState<number>(128);
   const [mode, setMode] = useState<'flat' | 'isometric'>('isometric');
   const [bg, setBg] = useState<'dark' | 'light' | 'checker'>('dark');
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
 
-  const flash = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2200);
+  const toastTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  const flash = (msg: string, kind: Toast['kind'] = 'success') => {
+    setToast({ msg, kind });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), kind === 'error' ? 4500 : 2200);
   };
 
-  const copySvg = async () => {
-    await navigator.clipboard.writeText(svgInline);
-    flash('Copied optimized SVG markup');
-  };
-
-  const copyPng = async () => {
-    const img = new Image();
-    const blob = new Blob([svgInline], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    await new Promise<void>((res, rej) => {
-      img.onload = () => res();
-      img.onerror = rej;
-      img.src = url;
-    });
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
-    canvas.getContext('2d')!.drawImage(img, 0, 0, 512, 512);
-    URL.revokeObjectURL(url);
-    const pngBlob = await new Promise<Blob>((res, rej) =>
-      canvas.toBlob((b) => (b ? res(b) : rej(new Error('PNG error'))), 'image/png')
-    );
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-      flash('Copied 512×512 transparent PNG to clipboard');
-    } else {
-      const a = document.createElement('a');
-      const dlUrl = URL.createObjectURL(pngBlob);
-      a.href = dlUrl;
-      a.download = `${icon.slug}-512.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
-      flash('Downloaded 512×512 PNG');
+  const run = async (label: string, action: () => Promise<string>) => {
+    try {
+      flash(await action());
+    } catch (err) {
+      flash(`Couldn't copy ${label}: ${describeError(err)}`, 'error');
     }
   };
 
-  const copyReact = async () => {
-    const name =
-      icon.slug
-        .split('-')
-        .map((s) => s[0].toUpperCase() + s.slice(1))
-        .join('') + 'Icon';
-    const jsx = svgToReactJsx(name, svgInline);
-    await navigator.clipboard.writeText(jsx);
-    flash(`Copied React component <${name} />`);
-  };
+  const copySvg = () =>
+    run('SVG', async () => {
+      await copyText(svgInline);
+      return 'Copied optimized SVG markup';
+    });
 
-  const copyTailwind = async () => {
-    await navigator.clipboard.writeText(
-      `<img src="https://xyzicon.com${icon.svgUrl}" alt="${icon.name}" class="h-12 w-12 object-contain" />`
-    );
-    flash('Copied Tailwind <img> snippet');
-  };
+  const copyPngAtSize = () =>
+    run('PNG', async () => {
+      const filename = `${icon.slug}-${size}.png`;
+      const outcome = await copyPng(svgInline, size, filename);
+      return outcome === 'copied'
+        ? `Copied ${size}×${size} transparent PNG to clipboard`
+        : `Image clipboard unsupported — downloaded ${filename}`;
+    });
+
+  const copyReact = () =>
+    run('React JSX', async () => {
+      const name = `${toPascalCase(icon.slug)}Icon`;
+      await copyText(svgToReactJsx(name, svgInline));
+      return `Copied React component <${name} />`;
+    });
+
+  const copyTailwind = () =>
+    run('Tailwind snippet', async () => {
+      const src = new URL(icon.svgUrl, siteOrigin()).href;
+      await copyText(`<img src="${escapeAttr(src)}" alt="${escapeAttr(icon.name)}" class="h-12 w-12 object-contain" />`);
+      return 'Copied Tailwind <img> snippet';
+    });
 
   const plinth = buildIsoPlinth(0, 0, 56, 56, 20);
   const bgClass =
@@ -91,16 +102,20 @@ export const IconDetailActions: React.FC<IconDetailActionsProps> = ({ icon, svgI
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 px-4 py-2.5">
           <div className="flex items-center gap-1 font-mono text-xs">
             <button
+              type="button"
+              aria-pressed={mode === 'flat'}
               onClick={() => setMode('flat')}
-              className={`rounded-md px-2.5 py-1 ${
+              className={`rounded-md px-2.5 py-1 ${FOCUS_RING} ${
                 mode === 'flat' ? 'bg-sky-400/20 text-sky-300' : 'text-slate-400 hover:text-white'
               }`}
             >
               2D Flat
             </button>
             <button
+              type="button"
+              aria-pressed={mode === 'isometric'}
               onClick={() => setMode('isometric')}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 ${
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 ${FOCUS_RING} ${
                 mode === 'isometric' ? 'bg-sky-400 font-semibold text-slate-950' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -112,8 +127,10 @@ export const IconDetailActions: React.FC<IconDetailActionsProps> = ({ icon, svgI
             {SIZES.map((s) => (
               <button
                 key={s}
+                type="button"
+                aria-pressed={size === s}
                 onClick={() => setSize(s)}
-                className={`rounded px-2 py-0.5 ${
+                className={`rounded px-2 py-0.5 ${FOCUS_RING} ${
                   size === s ? 'bg-white/15 text-white' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -126,8 +143,10 @@ export const IconDetailActions: React.FC<IconDetailActionsProps> = ({ icon, svgI
             {(['dark', 'light', 'checker'] as const).map((b) => (
               <button
                 key={b}
+                type="button"
+                aria-pressed={bg === b}
                 onClick={() => setBg(b)}
-                className={`rounded px-2 py-0.5 capitalize ${
+                className={`rounded px-2 py-0.5 capitalize ${FOCUS_RING} ${
                   bg === b ? 'bg-white/15 text-white' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -172,36 +191,48 @@ export const IconDetailActions: React.FC<IconDetailActionsProps> = ({ icon, svgI
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <button
           onClick={copySvg}
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121620] px-4 py-3 text-xs font-semibold text-white transition hover:border-sky-400/50 hover:bg-[#171D2B]"
+          className={`inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121620] px-4 py-3 text-xs font-semibold text-white transition hover:border-sky-400/50 hover:bg-[#171D2B] ${FOCUS_RING}`}
         >
           <Copy className="h-4 w-4 text-sky-400" /> Copy Raw SVG
         </button>
         <button
-          onClick={copyPng}
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121620] px-4 py-3 text-xs font-semibold text-white transition hover:border-sky-400/50 hover:bg-[#171D2B]"
+          onClick={copyPngAtSize}
+          className={`inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121620] px-4 py-3 text-xs font-semibold text-white transition hover:border-sky-400/50 hover:bg-[#171D2B] ${FOCUS_RING}`}
         >
-          <ImageIcon className="h-4 w-4 text-emerald-400" /> Copy 512px PNG
+          <ImageIcon className="h-4 w-4 text-emerald-400" aria-hidden="true" /> Copy {size}px PNG
         </button>
         <button
           onClick={copyReact}
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121620] px-4 py-3 text-xs font-semibold text-white transition hover:border-sky-400/50 hover:bg-[#171D2B]"
+          className={`inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121620] px-4 py-3 text-xs font-semibold text-white transition hover:border-sky-400/50 hover:bg-[#171D2B] ${FOCUS_RING}`}
         >
           <Code2 className="h-4 w-4 text-amber-400" /> Copy React JSX
         </button>
         <button
           onClick={copyTailwind}
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121620] px-4 py-3 text-xs font-semibold text-white transition hover:border-sky-400/50 hover:bg-[#171D2B]"
+          className={`inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121620] px-4 py-3 text-xs font-semibold text-white transition hover:border-sky-400/50 hover:bg-[#171D2B] ${FOCUS_RING}`}
         >
           <Layers className="h-4 w-4 text-rose-400" /> Tailwind Snippet
         </button>
       </div>
 
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-[#0D1F1C] px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-2xl">
-          <Check className="h-4 w-4 text-emerald-400" />
-          {toast}
-        </div>
-      )}
+      <div role="status" aria-live={toast?.kind === 'error' ? 'assertive' : 'polite'} className="contents">
+        {toast && (
+          <div
+            className={`fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl ${
+              toast.kind === 'error'
+                ? 'border-rose-400/40 bg-[#2A1215] text-rose-200'
+                : 'border-emerald-400/30 bg-[#0D1F1C] text-emerald-200'
+            }`}
+          >
+            {toast.kind === 'error' ? (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+            ) : (
+              <Check className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+            )}
+            {toast.msg}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

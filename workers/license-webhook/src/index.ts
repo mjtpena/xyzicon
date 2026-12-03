@@ -1,9 +1,12 @@
 /**
  * Zero-cost Cloudflare Worker for automated $49 XYZ Architect Pro license minting.
  *
- * Supports:
- *  - POST /webhook/lemonsqueezy  (Lemon Squeezy `order_created` webhook)
- *  - POST /webhook/stripe        (Stripe `checkout.session.completed` webhook)
+ * Routes:
+ *  - POST /webhook/lemonsqueezy  Lemon Squeezy `order_created` (mint) and `order_refunded` (revoke)
+ *  - POST /webhook/stripe        Stripe `checkout.session.completed` (mint) and `charge.refunded` (revoke)
+ *  - POST /resend                Self-service lost-key recovery: re-emails the key for a purchase email
+ *  - GET  /revocations           Public list of SHA-256 fingerprints of refunded license keys
+ *  - GET  /health
  *
  * Required Environment Secrets (set via `wrangler secret put`):
  *  - XYZICON_LICENSE_PRIVATE_KEY  (PKCS8 base64url Ed25519 private key from `pnpm mint:license -- --init`)
@@ -11,17 +14,26 @@
  *  - STRIPE_WEBHOOK_SECRET        (Required for /webhook/stripe Stripe-Signature verification)
  *  - RESEND_API_KEY               (Sends branded receipt + 1-click unlock link to buyer)
  *
+ * KV namespace binding `LICENSE_KV` (strongly recommended): stores processed webhook events, one
+ * record per buyer email (issue date, key fingerprints, orders) and the revocation list. Without it,
+ * minting still works but refunds, recovery and cross-isolate idempotency are disabled.
+ *
  * Optional Environment Variables:
  *  - RESEND_FROM                  (Sender address)
  *  - APP_BASE_URL                 (Defaults to https://xyzicon.com)
+ *  - ALLOWED_ORIGINS              (Comma-separated origins allowed to call /resend; defaults to APP_BASE_URL)
  *  - XYZICON_LICENSE_KID          (Key ID for rotation, defaults to "v1")
  *  - LEMONSQUEEZY_PRODUCT_ID      (Optional: restrict minting to a specific Lemon Squeezy product ID)
  *  - ALLOW_TEST_MODE              (Set "true" only in staging to accept Lemon Squeezy test_mode orders)
  */
 
-interface KVNamespaceLike {
+export interface KVNamespaceLike {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
+interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
 }
 
 export interface Env {
@@ -29,17 +41,46 @@ export interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM?: string;
   APP_BASE_URL?: string;
+  ALLOWED_ORIGINS?: string;
+  SUPPORT_EMAIL?: string;
   XYZICON_LICENSE_KID?: string;
   LEMONSQUEEZY_WEBHOOK_SECRET?: string;
   LEMONSQUEEZY_PRODUCT_ID?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   ALLOW_TEST_MODE?: string;
-  PROCESSED_EVENTS?: KVNamespaceLike;
+  LICENSE_KV?: KVNamespaceLike;
+}
+
+/** One record per buyer email. Keys are re-derivable: Ed25519 signing is deterministic. */
+export interface LicenseRecord {
+  email: string;
+  issuedAt: string;
+  kid: string;
+  /** SHA-256 hex of every license key string issued to this email. */
+  fingerprints: string[];
+  /** Order reference (`ls:<orderId>` / `stripe:<paymentIntent>`) → status. */
+  orders: Record<string, 'active' | 'refunded'>;
+  updatedAt: string;
+}
+
+interface RevocationList {
+  fingerprints: string[];
+  updatedAt: string;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STRIPE_TOLERANCE_SECONDS = 300;
+const EVENT_TTL_SECONDS = 60 * 60 * 24 * 30;
+const RESEND_EMAIL_COOLDOWN_SECONDS = 15 * 60;
+const RESEND_IP_WINDOW_SECONDS = 60 * 60;
+const RESEND_IP_MAX = 10;
+const REVOKED_KEY = 'revoked';
 const processedInMemory = new Set<string>();
+
+/** Test hook: clears the per-isolate idempotency cache. */
+export function __resetMemoryForTests(): void {
+  processedInMemory.clear();
+}
 
 function b64UrlEncode(bytes: Uint8Array): string {
   let bin = '';
@@ -63,6 +104,11 @@ function hexToBytes(hex: string): Uint8Array | null {
     out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
+}
+
+export async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 async function verifyHmacSha256Hex(secret: string, message: string, signatureHex: string): Promise<boolean> {
@@ -108,30 +154,71 @@ async function verifyStripeSignature(secret: string, header: string | null, rawB
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// KV helpers
+// ---------------------------------------------------------------------------
+
+async function kvGetJson<T>(env: Env, key: string): Promise<T | null> {
+  if (!env.LICENSE_KV) return null;
+  const raw = await env.LICENSE_KV.get(key);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function kvPutJson(env: Env, key: string, value: unknown, ttl?: number): Promise<void> {
+  if (!env.LICENSE_KV) return;
+  await env.LICENSE_KV.put(key, JSON.stringify(value), ttl ? { expirationTtl: ttl } : undefined);
+}
+
 async function isDuplicateEvent(env: Env, eventKey: string): Promise<boolean> {
   if (processedInMemory.has(eventKey)) return true;
-  if (env.PROCESSED_EVENTS) {
-    const existing = await env.PROCESSED_EVENTS.get(eventKey);
-    if (existing) {
-      processedInMemory.add(eventKey);
-      return true;
-    }
+  if (env.LICENSE_KV && (await env.LICENSE_KV.get(`evt:${eventKey}`))) {
+    processedInMemory.add(eventKey);
+    return true;
   }
   return false;
 }
 
 async function markEventProcessed(env: Env, eventKey: string): Promise<void> {
   processedInMemory.add(eventKey);
-  if (env.PROCESSED_EVENTS) {
-    await env.PROCESSED_EVENTS.put(eventKey, new Date().toISOString(), { expirationTtl: 60 * 60 * 24 * 30 });
+  if (env.LICENSE_KV) {
+    await env.LICENSE_KV.put(`evt:${eventKey}`, new Date().toISOString(), { expirationTtl: EVENT_TTL_SECONDS });
   }
 }
 
-async function mintEd25519License(email: string, pkcs8B64Url: string, kid = 'v1'): Promise<string> {
+function licenseRecordKey(email: string): string {
+  return `lic:${email}`;
+}
+
+function orderIndexKey(orderRef: string): string {
+  return `ord:${orderRef}`;
+}
+
+async function revokeFingerprints(env: Env, fingerprints: string[]): Promise<void> {
+  const list = (await kvGetJson<RevocationList>(env, REVOKED_KEY)) ?? { fingerprints: [], updatedAt: '' };
+  const set = new Set(list.fingerprints);
+  for (const fp of fingerprints) set.add(fp);
+  await kvPutJson(env, REVOKED_KEY, { fingerprints: [...set].sort(), updatedAt: new Date().toISOString() });
+}
+
+// ---------------------------------------------------------------------------
+// Minting & email
+// ---------------------------------------------------------------------------
+
+export async function mintEd25519License(
+  email: string,
+  pkcs8B64Url: string,
+  kid = 'v1',
+  issuedAt = new Date().toISOString().slice(0, 10)
+): Promise<string> {
   const payload = {
     email: email.trim().toLowerCase(),
     tier: 'pro',
-    issuedAt: new Date().toISOString().slice(0, 10),
+    issuedAt,
     kid,
   };
   const payloadB64 = b64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
@@ -150,13 +237,22 @@ async function mintEd25519License(email: string, pkcs8B64Url: string, kid = 'v1'
   return `XYZPRO-${payloadB64}.${b64UrlEncode(new Uint8Array(sigBuf))}`;
 }
 
-async function sendLicenseEmail(env: Env, email: string, licenseKey: string): Promise<void> {
+async function sendLicenseEmail(
+  env: Env,
+  email: string,
+  licenseKey: string,
+  opts: { recovery?: boolean } = {}
+): Promise<void> {
   if (!env.RESEND_API_KEY) {
     throw new Error('RESEND_API_KEY is not configured');
   }
   const baseUrl = (env.APP_BASE_URL || 'https://xyzicon.com').replace(/\/+$/, '');
   // Use URL hash fragment (#activate=...) so the license key is never sent to servers or Referer headers
   const unlockUrl = `${baseUrl}/studio#activate=${encodeURIComponent(licenseKey)}`;
+  const intro = opts.recovery
+    ? '<p>You asked us to resend your XYZ Architect Pro license. Click below to unlock Pro in this browser:</p>'
+    : '<p>Thank you for supporting xyzicon.com. Click below to unlock all Pro exports (.pptx, .webm, .gif, 4K PNG, SVG, .drawio, .excalidraw) and every Pro blueprint immediately:</p>';
+  const supportEmail = env.SUPPORT_EMAIL || 'support@xyzicon.com';
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -166,14 +262,19 @@ async function sendLicenseEmail(env: Env, email: string, licenseKey: string): Pr
     body: JSON.stringify({
       from: env.RESEND_FROM || 'XYZ Architecture Studio <licenses@xyzicon.com>',
       to: [email],
-      subject: 'Your XYZ Architect Pro License Key (1-Click Unlock)',
+      reply_to: supportEmail,
+      subject: opts.recovery
+        ? 'Your XYZ Architect Pro License Key (resent)'
+        : 'Your XYZ Architect Pro License Key (1-Click Unlock)',
       html: `
         <div style="font-family: Inter, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px;">
-          <h2>Welcome to XYZ Architect Pro</h2>
-          <p>Thank you for supporting xyzicon.com. Click below to unlock all Pro exporters (.pptx, 1080p .webm, .gif, 4K SVG/PNG, .drawio, .excalidraw) and all 24 blueprints immediately:</p>
+          <h2>${opts.recovery ? 'Your XYZ Architect Pro license' : 'Welcome to XYZ Architect Pro'}</h2>
+          ${intro}
           <p><a href="${unlockUrl}" style="display:inline-block;background:#38BDF8;color:#090B10;padding:12px 20px;border-radius:8px;font-weight:700;text-decoration:none;">Unlock XYZ Architect Pro →</a></p>
           <p style="margin-top:20px;font-size:12px;color:#64748B;">Or paste your offline Ed25519 license key manually at ${baseUrl}/pricing:</p>
           <pre style="background:#0F172A;color:#E2E8F0;padding:12px;border-radius:8px;word-break:break-all;font-size:11px;">${licenseKey}</pre>
+          <p style="margin-top:20px;font-size:12px;color:#64748B;">Your license is for one person on any of their devices and includes commercial use and future updates (<a href="${baseUrl}/terms">terms</a>). Not happy? Reply within 14 days for a full refund (<a href="${baseUrl}/refunds">refund policy</a>).</p>
+          <p style="font-size:12px;color:#64748B;">Lost this email later? Request it again at ${baseUrl}/pricing, or reply to this message to reach ${supportEmail}.</p>
         </div>
       `,
     }),
@@ -184,122 +285,295 @@ async function sendLicenseEmail(env: Env, email: string, licenseKey: string): Pr
   }
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
 
-    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  });
+}
+
+async function handlePaidOrder(env: Env, orderRef: string, eventKey: string, rawEmail: string): Promise<Response> {
+  if (!env.XYZICON_LICENSE_PRIVATE_KEY) {
+    return new Response('Signing key not configured', { status: 500 });
+  }
+  const email = rawEmail.trim().toLowerCase();
+
+  if (await isDuplicateEvent(env, eventKey)) {
+    return json({ ok: true, duplicate: true });
+  }
+  const existing = await kvGetJson<LicenseRecord>(env, licenseRecordKey(email));
+  if (existing?.orders[orderRef]) {
+    processedInMemory.add(eventKey);
+    return json({ ok: true, duplicate: true });
+  }
+
+  try {
+    const kid = env.XYZICON_LICENSE_KID || 'v1';
+    const issuedAt = new Date().toISOString().slice(0, 10);
+    const licenseKey = await mintEd25519License(email, env.XYZICON_LICENSE_PRIVATE_KEY, kid, issuedAt);
+    await sendLicenseEmail(env, email, licenseKey);
+
+    // Persist only after successful delivery so a failed send is retried by the payment provider.
+    if (env.LICENSE_KV) {
+      const fp = await sha256Hex(licenseKey);
+      const record: LicenseRecord = existing ?? {
+        email,
+        issuedAt,
+        kid,
+        fingerprints: [],
+        orders: {},
+        updatedAt: '',
+      };
+      record.issuedAt = issuedAt;
+      record.kid = kid;
+      if (!record.fingerprints.includes(fp)) record.fingerprints.push(fp);
+      record.orders[orderRef] = 'active';
+      record.updatedAt = new Date().toISOString();
+      await kvPutJson(env, licenseRecordKey(email), record);
+      await env.LICENSE_KV.put(orderIndexKey(orderRef), email);
+    }
+    await markEventProcessed(env, eventKey);
+    return json({ ok: true });
+  } catch (err) {
+    console.error('License minting or delivery failed:', err);
+    return new Response('License delivery failed', { status: 502 });
+  }
+}
+
+async function handleRefund(env: Env, orderRef: string, eventKey: string, fallbackEmail: unknown): Promise<Response> {
+  if (!env.LICENSE_KV) {
+    console.warn(`Refund for ${orderRef} ignored: LICENSE_KV is not bound, so keys cannot be revoked.`);
+    return json({ ok: true, revoked: false, reason: 'kv_not_configured' });
+  }
+  if (await isDuplicateEvent(env, eventKey)) {
+    return json({ ok: true, duplicate: true });
+  }
+
+  const indexed = await env.LICENSE_KV.get(orderIndexKey(orderRef));
+  const email =
+    indexed ?? (typeof fallbackEmail === 'string' && fallbackEmail ? fallbackEmail.trim().toLowerCase() : null);
+  const record = email ? await kvGetJson<LicenseRecord>(env, licenseRecordKey(email)) : null;
+  if (!record) {
+    console.warn(`Refund for ${orderRef}: no license record found.`);
+    await markEventProcessed(env, eventKey);
+    return json({ ok: true, revoked: false, reason: 'no_record' });
+  }
+
+  record.orders[orderRef] = 'refunded';
+  record.updatedAt = new Date().toISOString();
+  const stillActive = Object.values(record.orders).some((s) => s === 'active');
+  await kvPutJson(env, licenseRecordKey(record.email), record);
+  if (!stillActive) {
+    await revokeFingerprints(env, record.fingerprints);
+  }
+  await markEventProcessed(env, eventKey);
+  return json({ ok: true, revoked: !stillActive });
+}
+
+function corsHeadersFor(request: Request, env: Env): Record<string, string> {
+  const origin = request.headers.get('Origin');
+  const allowed = (env.ALLOWED_ORIGINS || env.APP_BASE_URL || 'https://xyzicon.com')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  if (!origin || !allowed.includes(origin)) return { Vary: 'Origin' };
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+
+const RESEND_GENERIC_MESSAGE =
+  'If a Pro license exists for that email, it is on its way. Check your inbox (and spam folder) in a few minutes.';
+
+async function handleResend(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
+  const cors = corsHeadersFor(request, env);
+  let email: string | null = null;
+  try {
+    const body = (await request.json()) as { email?: unknown };
+    if (typeof body?.email === 'string') email = body.email.trim().toLowerCase();
+  } catch {
+    // fall through to validation error
+  }
+  if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+    return json({ ok: false, error: 'Please enter a valid email address.' }, 400, cors);
+  }
+  if (!env.LICENSE_KV) {
+    return json({ ok: false, error: 'Self-service recovery is not available right now.' }, 503, cors);
+  }
+
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const ipKey = `rl:resend:ip:${ip}`;
+  const ipCount = Number((await env.LICENSE_KV.get(ipKey)) || '0');
+  if (ipCount >= RESEND_IP_MAX) {
+    return json({ ok: false, error: 'Too many requests. Please try again later.' }, 429, cors);
+  }
+  await env.LICENSE_KV.put(ipKey, String(ipCount + 1), { expirationTtl: RESEND_IP_WINDOW_SECONDS });
+
+  const emailKey = `rl:resend:email:${await sha256Hex(email)}`;
+  if (await env.LICENSE_KV.get(emailKey)) {
+    return json({ ok: true, message: RESEND_GENERIC_MESSAGE }, 202, cors);
+  }
+  await env.LICENSE_KV.put(emailKey, '1', { expirationTtl: RESEND_EMAIL_COOLDOWN_SECONDS });
+
+  const deliver = async () => {
+    const record = await kvGetJson<LicenseRecord>(env, licenseRecordKey(email!));
+    if (!record || !Object.values(record.orders).some((s) => s === 'active')) return;
+    if (!env.XYZICON_LICENSE_PRIVATE_KEY) return;
+    const kid = env.XYZICON_LICENSE_KID || 'v1';
+    // Deterministic Ed25519: same email + issuedAt + kid reproduces the original key.
+    const licenseKey = await mintEd25519License(record.email, env.XYZICON_LICENSE_PRIVATE_KEY, kid, record.issuedAt);
+    const fp = await sha256Hex(licenseKey);
+    if (!record.fingerprints.includes(fp)) {
+      record.fingerprints.push(fp);
+      record.kid = kid;
+      record.updatedAt = new Date().toISOString();
+      await kvPutJson(env, licenseRecordKey(record.email), record);
+    }
+    await sendLicenseEmail(env, record.email, licenseKey, { recovery: true });
+  };
+  const task = deliver().catch((err) => console.error('License resend failed:', err));
+  // Respond identically whether or not a license exists; deliver in the background when possible.
+  if (ctx) ctx.waitUntil(task);
+  else await task;
+
+  return json({ ok: true, message: RESEND_GENERIC_MESSAGE }, 202, cors);
+}
+
+async function handleRevocations(env: Env): Promise<Response> {
+  const list = (await kvGetJson<RevocationList>(env, REVOKED_KEY)) ?? { fingerprints: [], updatedAt: '' };
+  return json(list, 200, {
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'public, max-age=3600',
+  });
+}
+
+async function handleWebhook(request: Request, env: Env, provider: 'lemonsqueezy' | 'stripe'): Promise<Response> {
+  const bodyText = await request.text();
+
+  // 1. Verify cryptographic webhook signature before parsing untrusted JSON
+  if (provider === 'lemonsqueezy') {
+    if (!env.LEMONSQUEEZY_WEBHOOK_SECRET) {
+      return new Response('Webhook secret not configured', { status: 500 });
+    }
+    const sig = request.headers.get('X-Signature');
+    if (!sig || !(await verifyHmacSha256Hex(env.LEMONSQUEEZY_WEBHOOK_SECRET, bodyText, sig))) {
+      return new Response('Invalid signature', { status: 401 });
+    }
+  } else {
+    if (!env.STRIPE_WEBHOOK_SECRET) {
+      return new Response('Webhook secret not configured', { status: 500 });
+    }
+    const sig = request.headers.get('Stripe-Signature');
+    if (!(await verifyStripeSignature(env.STRIPE_WEBHOOK_SECRET, sig, bodyText))) {
+      return new Response('Invalid signature', { status: 401 });
+    }
+  }
+
+  // 2. Parse JSON safely
+  let body: any;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return new Response('Invalid JSON payload', { status: 400 });
+  }
+
+  // 3. Route by event type
+  if (provider === 'lemonsqueezy') {
+    const eventName = body?.meta?.event_name;
+    if (eventName !== 'order_created' && eventName !== 'order_refunded') {
+      return new Response('Ignored event', { status: 200 });
+    }
+    if (body?.meta?.test_mode === true && env.ALLOW_TEST_MODE !== 'true') {
+      return new Response('Ignored test_mode order', { status: 200 });
+    }
+    const attrs = body?.data?.attributes ?? {};
+    if (env.LEMONSQUEEZY_PRODUCT_ID) {
+      const productId = String(attrs.first_order_item?.product_id ?? '');
+      if (productId !== env.LEMONSQUEEZY_PRODUCT_ID) {
+        return new Response('Ignored unrelated product', { status: 200 });
+      }
+    }
+    const orderId = body?.data?.id;
+    if (!orderId) return new Response('Missing order id', { status: 400 });
+    const orderRef = `ls:${orderId}`;
+    // `meta.webhook_id` is not a per-delivery id, so dedupe on event name + order id.
+    const eventKey = `ls:${eventName}:${orderId}`;
+
+    if (eventName === 'order_refunded') {
+      // Lemon Squeezy sends `order_refunded` for full and partial refunds; only revoke on full.
+      if (attrs.refunded !== true && attrs.status !== 'refunded') {
+        return new Response('Ignored partial refund', { status: 200 });
+      }
+      return handleRefund(env, orderRef, eventKey, attrs.user_email);
+    }
+
+    if (attrs.status !== 'paid') {
+      return new Response('Ignored unpaid order', { status: 200 });
+    }
+    const email = attrs.user_email;
+    if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
+      return new Response('Missing or invalid buyer email', { status: 400 });
+    }
+    return handlePaidOrder(env, orderRef, eventKey, email);
+  }
+
+  // Stripe
+  const obj = body?.data?.object ?? {};
+  if (!body?.id) return new Response('Missing event id', { status: 400 });
+  const eventKey = `stripe:${body.id}`;
+
+  if (body.type === 'charge.refunded') {
+    if (obj.refunded !== true) {
+      return new Response('Ignored partial refund', { status: 200 });
+    }
+    if (!obj.payment_intent) return new Response('Ignored refund without payment_intent', { status: 200 });
+    return handleRefund(env, `stripe:${obj.payment_intent}`, eventKey, obj.billing_details?.email ?? obj.receipt_email);
+  }
+
+  if (body.type !== 'checkout.session.completed') {
+    return new Response('Ignored event', { status: 200 });
+  }
+  if (obj.payment_status !== 'paid') {
+    return new Response('Ignored unpaid session', { status: 200 });
+  }
+  const email = obj.customer_details?.email ?? obj.customer_email;
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
+    return new Response('Missing or invalid buyer email', { status: 400 });
+  }
+  return handlePaidOrder(env, `stripe:${obj.payment_intent ?? obj.id}`, eventKey, email);
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (request.method === 'GET' && (path === '/' || path === '/health')) {
       return new Response('XYZICON License Webhook OK', { status: 200 });
+    }
+    if (request.method === 'GET' && path === '/revocations') {
+      return handleRevocations(env);
+    }
+    if (path === '/resend') {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: corsHeadersFor(request, env) });
+      }
+      if (request.method === 'POST') return handleResend(request, env, ctx);
+      return new Response('Method Not Allowed', { status: 405 });
     }
     if (request.method !== 'POST') {
       return new Response('Method Not Allowed', { status: 405 });
     }
-
-    const isLemonSqueezy = url.pathname === '/webhook/lemonsqueezy';
-    const isStripe = url.pathname === '/webhook/stripe';
-    if (!isLemonSqueezy && !isStripe) {
-      return new Response('Not Found', { status: 404 });
-    }
-
-    const bodyText = await request.text();
-
-    // 1. Verify cryptographic webhook signature before parsing untrusted JSON
-    if (isLemonSqueezy) {
-      if (!env.LEMONSQUEEZY_WEBHOOK_SECRET) {
-        return new Response('Webhook secret not configured', { status: 500 });
-      }
-      const sig = request.headers.get('X-Signature') || request.headers.get('x-signature');
-      if (!sig || !(await verifyHmacSha256Hex(env.LEMONSQUEEZY_WEBHOOK_SECRET, bodyText, sig))) {
-        return new Response('Invalid signature', { status: 401 });
-      }
-    } else if (isStripe) {
-      if (!env.STRIPE_WEBHOOK_SECRET) {
-        return new Response('Webhook secret not configured', { status: 500 });
-      }
-      const sig = request.headers.get('Stripe-Signature') || request.headers.get('stripe-signature');
-      if (!(await verifyStripeSignature(env.STRIPE_WEBHOOK_SECRET, sig, bodyText))) {
-        return new Response('Invalid signature', { status: 401 });
-      }
-    }
-
-    // 2. Parse JSON safely
-    let body: any;
-    try {
-      body = JSON.parse(bodyText);
-    } catch {
-      return new Response('Invalid JSON payload', { status: 400 });
-    }
-
-    // 3. Validate event type, payment status, product, and extract event ID + buyer email
-    let buyerEmail: string | null = null;
-    let eventKey: string | null = null;
-
-    if (isLemonSqueezy) {
-      const eventName = body?.meta?.event_name;
-      if (eventName !== 'order_created') {
-        return new Response('Ignored event', { status: 200 });
-      }
-      if (body?.meta?.test_mode === true && env.ALLOW_TEST_MODE !== 'true') {
-        return new Response('Ignored test_mode order', { status: 200 });
-      }
-      if (body?.data?.attributes?.status !== 'paid') {
-        return new Response('Ignored unpaid order', { status: 200 });
-      }
-      if (env.LEMONSQUEEZY_PRODUCT_ID) {
-        const productId = String(body?.data?.attributes?.first_order_item?.product_id ?? '');
-        if (productId !== env.LEMONSQUEEZY_PRODUCT_ID) {
-          return new Response('Ignored unrelated product', { status: 200 });
-        }
-      }
-      buyerEmail = body?.data?.attributes?.user_email ?? null;
-      const rawEventId = body?.meta?.webhook_id ?? body?.data?.id;
-      eventKey = rawEventId ? `ls:${rawEventId}` : null;
-    } else if (isStripe) {
-      if (body?.type !== 'checkout.session.completed') {
-        return new Response('Ignored event', { status: 200 });
-      }
-      if (body?.data?.object?.payment_status !== 'paid') {
-        return new Response('Ignored unpaid session', { status: 200 });
-      }
-      buyerEmail = body?.data?.object?.customer_details?.email ?? body?.data?.object?.customer_email ?? null;
-      eventKey = body?.id ? `stripe:${body.id}` : null;
-    }
-
-    if (!buyerEmail || typeof buyerEmail !== 'string' || !EMAIL_RE.test(buyerEmail.trim())) {
-      return new Response('Missing or invalid buyer email', { status: 400 });
-    }
-
-    if (!env.XYZICON_LICENSE_PRIVATE_KEY) {
-      return new Response('Signing key not configured', { status: 500 });
-    }
-
-    // 4. Deduplicate retries
-    if (eventKey && (await isDuplicateEvent(env, eventKey))) {
-      return new Response(JSON.stringify({ ok: true, duplicate: true }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-
-    // 5. Mint license and deliver email (never expose the key in the HTTP response)
-    try {
-      const normalizedEmail = buyerEmail.trim().toLowerCase();
-      const licenseKey = await mintEd25519License(
-        normalizedEmail,
-        env.XYZICON_LICENSE_PRIVATE_KEY,
-        env.XYZICON_LICENSE_KID || 'v1'
-      );
-      await sendLicenseEmail(env, normalizedEmail, licenseKey);
-      if (eventKey) {
-        await markEventProcessed(env, eventKey);
-      }
-      return new Response(JSON.stringify({ ok: true, email: normalizedEmail }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    } catch (err) {
-      console.error('License minting or delivery failed:', err);
-      return new Response('License delivery failed', { status: 502 });
-    }
+    if (path === '/webhook/lemonsqueezy') return handleWebhook(request, env, 'lemonsqueezy');
+    if (path === '/webhook/stripe') return handleWebhook(request, env, 'stripe');
+    return new Response('Not Found', { status: 404 });
   },
 };

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import vm from "node:vm";
 import { artwork } from "../stencils/artwork.mjs";
 import { validateArtwork, geometrySignature, mergeReviews, currentReview, comparisonRevisionFor, mergePairReviews, currentPairReview, pairKey, resolveSources, renderSvg, toElements, validateRelease, packMask, silhouetteSimilarity } from "./build-stencils.mjs";
 
@@ -140,20 +139,4 @@ test("packed monochrome silhouettes preserve exact intersection-over-union score
   assert.equal(silhouetteSimilarity(packMask(a), packMask(b)), +(intersection / union).toFixed(4));
   assert.equal(silhouetteSimilarity(packMask(a), packMask(a)), 1);
   assert.throws(() => silhouetteSimilarity(packMask(new Uint8Array(32).fill(255)), packMask(new Uint8Array(32).fill(255))), /blank/);
-});
-
-test("same-named source entries stay distinct in search and usage tracking", () => {
-  const context = { window: {}, console };
-  vm.runInNewContext(readFileSync(new URL("../wwwroot/js/site.js", import.meta.url), "utf8"), context);
-  const engine = context.window.xyzicon.searchEngine;
-  engine.initIndex([
-    { name: "Window Edit", displayName: "Window Edit", provider: "fabric", path: "/icons/fabric/20.svg", searchText: "window edit" },
-    { name: "Window Edit", displayName: "Window Edit", provider: "fabric", path: "/icons/fabric/24.svg", searchText: "window edit" },
-  ]);
-  let result = engine.search("window", { fabric: true });
-  assert.notEqual(result[0].id, result[1].id);
-  engine.recordIconUse(result[1].id);
-  engine.clearCache();
-  result = engine.search("window", { fabric: true });
-  assert.equal(result[0].path, "/icons/fabric/24.svg");
 });

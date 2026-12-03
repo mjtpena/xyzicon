@@ -1,3 +1,5 @@
+import { SITE } from '../site';
+
 export interface VerifiedLicense {
   key: string;
   email: string;
@@ -13,9 +15,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Development-only fallback public key (never used in production builds)
 const DEV_FALLBACK_PUBLIC_KEY_B64URL = 'hLtDjWpI60ln26RPQq9xWOATZwRaCDQ-Z_ffQZHGkxI';
 
+// Production builds must set PUBLIC_CHECKOUT_URL (CI fails without it, see scripts/check-release-config.mjs).
+// Without it the buy buttons point back to the pricing page instead of a dead checkout link.
 export const CHECKOUT_URL: string =
-  (typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_CHECKOUT_URL) ||
-  'https://xyzicon.lemonsqueezy.com/checkout/buy/xyz-architect-pro';
+  (typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_CHECKOUT_URL) || '/pricing';
 
 export const IS_CHECKOUT_CONFIGURED: boolean = Boolean(
   typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_CHECKOUT_URL
@@ -26,6 +29,101 @@ export const IS_DEV_MODE: boolean = Boolean(
 );
 
 export const DEV_DEMO_KEY = 'DEV_DEMO';
+
+/** Base URL of the license worker (`workers/license-webhook`). Empty disables revocation checks and recovery. */
+export const LICENSE_API_URL: string = String(
+  (typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_LICENSE_API_URL) || ''
+).replace(/\/+$/, '');
+
+export const IS_RECOVERY_CONFIGURED: boolean = Boolean(LICENSE_API_URL);
+
+const REVOCATION_CACHE_KEY = 'xyzicon_revocations_v1';
+const REVOCATION_TTL_MS = 24 * 60 * 60 * 1000;
+const REVOCATION_TIMEOUT_MS = 4000;
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+interface RevocationCache {
+  checkedAt: number;
+  fingerprints: string[];
+}
+
+function readRevocationCache(): RevocationCache | null {
+  try {
+    const raw = window.localStorage.getItem(REVOCATION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RevocationCache;
+    return typeof parsed?.checkedAt === 'number' && Array.isArray(parsed.fingerprints) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns the refunded-key fingerprints, fetched from the license worker at most once a day.
+ * Fails open: offline or unreachable worker → last cached list, or none.
+ */
+async function loadRevokedFingerprints(): Promise<string[]> {
+  if (!LICENSE_API_URL || typeof window === 'undefined' || typeof fetch !== 'function') return [];
+  const cached = readRevocationCache();
+  if (cached && Date.now() - cached.checkedAt < REVOCATION_TTL_MS) return cached.fingerprints;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REVOCATION_TIMEOUT_MS);
+    const res = await fetch(`${LICENSE_API_URL}/revocations`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return cached?.fingerprints ?? [];
+    const body = (await res.json()) as { fingerprints?: unknown };
+    const fingerprints = Array.isArray(body.fingerprints)
+      ? body.fingerprints.filter((f): f is string => typeof f === 'string')
+      : [];
+    try {
+      window.localStorage.setItem(
+        REVOCATION_CACHE_KEY,
+        JSON.stringify({ checkedAt: Date.now(), fingerprints } satisfies RevocationCache)
+      );
+    } catch {
+      // Storage unavailable: re-check next time
+    }
+    return fingerprints;
+  } catch {
+    return cached?.fingerprints ?? [];
+  }
+}
+
+/** True when the key's SHA-256 fingerprint is on the worker's refund revocation list. */
+export async function isLicenseRevoked(key: string): Promise<boolean> {
+  const revoked = await loadRevokedFingerprints();
+  if (revoked.length === 0) return false;
+  return revoked.includes(await sha256Hex(key.trim()));
+}
+
+/**
+ * Asks the license worker to re-email the key for a purchase email. The worker answers the same
+ * way whether or not a license exists, so this never reveals who bought.
+ */
+export async function requestLicenseResend(email: string): Promise<{ ok: boolean; message: string }> {
+  if (!LICENSE_API_URL) {
+    return { ok: false, message: `Self-service recovery isn't available right now. Email ${SITE.supportEmail} and we'll resend your key.` };
+  }
+  try {
+    const res = await fetch(`${LICENSE_API_URL}/resend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim() }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+    if (res.ok) {
+      return { ok: true, message: body.message || 'If a Pro license exists for that email, it is on its way.' };
+    }
+    return { ok: false, message: body.error || `Request failed (${res.status}). Please try again later.` };
+  } catch {
+    return { ok: false, message: 'Could not reach the license server. Check your connection and try again.' };
+  }
+}
 
 function base64UrlToUint8Array(b64url: string): Uint8Array {
   const padded = b64url.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64url.length % 4)) % 4);
@@ -169,6 +267,10 @@ export async function verifyProLicenseKey(
 
     if (!verified) {
       return { valid: false, error: 'License signature verification failed.' };
+    }
+
+    if (await isLicenseRevoked(key)) {
+      return { valid: false, error: 'This license was refunded and is no longer active.' };
     }
 
     return {

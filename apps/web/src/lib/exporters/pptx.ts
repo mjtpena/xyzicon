@@ -41,7 +41,15 @@ function blobToDataUrl(blob: Blob): Promise<string> {
  *  - Slide 1: Editable native shapes, group boxes, connectors, titles & embedded node icons
  *  - Slide 2: Full-bleed High-DPI 3D Isometric render ready for keynotes
  */
-export async function exportDiagramPptx(graph: DiagramGraph): Promise<void> {
+export interface PptxExportOptions {
+  /** File name without extension. */
+  fileName?: string;
+  onProgress?: (pct: number) => void;
+}
+
+export async function exportDiagramPptx(graph: DiagramGraph, options: PptxExportOptions = {}): Promise<void> {
+  const progress = options.onProgress ?? (() => {});
+  progress(5);
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE'; // 13.333 x 7.5 inches
   pptx.author = 'XYZ Architecture Studio (xyzicon.com)';
@@ -158,11 +166,13 @@ export async function exportDiagramPptx(graph: DiagramGraph): Promise<void> {
   }
 
   // Nodes (rasterize icons in parallel)
+  progress(15);
   const svgs = await preloadGraphSvgs(graph);
   const pngEntries = await Promise.all(
     Array.from(svgs.entries()).map(async ([k, svg]) => [k, await svgToPngDataUrl(svg, 128)] as const)
   );
   const pngCache = new Map<string, string>(pngEntries);
+  progress(40);
 
   for (const node of graph.nodes) {
     const x = mapX(node.x ?? 80);
@@ -218,12 +228,14 @@ export async function exportDiagramPptx(graph: DiagramGraph): Promise<void> {
   }
 
   // ==================== SLIDE 2: EXECUTIVE 3D ISOMETRIC RENDER ====================
+  progress(55);
   const slide2 = pptx.addSlide();
   slide2.background = { color: bgHex };
   const isoPngBlob = await exportDiagramPng(
     { ...graph, view: 'isometric' },
-    { scale: 2, background: 'theme', watermark: false }
+    { scale: 2, background: 'theme', watermark: false, aspect: '16:9' }
   );
+  progress(80);
   const isoDataUrl = await blobToDataUrl(isoPngBlob);
   slide2.addImage({
     data: isoDataUrl,
@@ -234,6 +246,9 @@ export async function exportDiagramPptx(graph: DiagramGraph): Promise<void> {
     sizing: { type: 'contain', w: 12.93, h: 7.1 },
   });
 
-  const safeSlug = graph.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48) || 'architecture';
-  await pptx.writeFile({ fileName: `${safeSlug}-xyzicon.pptx` });
+  const safeSlug =
+    options.fileName || graph.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48) || 'architecture';
+  progress(90);
+  await pptx.writeFile({ fileName: `${safeSlug}.pptx` });
+  progress(100);
 }

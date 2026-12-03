@@ -1,21 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import { Check, KeyRound, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { Check, KeyRound, Mail, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import {
   clearStoredLicense,
   DEV_DEMO_KEY,
   getVerifiedStoredLicense,
   IS_DEV_MODE,
+  IS_RECOVERY_CONFIGURED,
+  requestLicenseResend,
   saveStoredLicense,
   subscribeLicenseChanges,
   verifyProLicenseKey,
   type VerifiedLicense,
 } from '../../lib/license/crypto';
+import { SITE, SUPPORT_MAILTO } from '../../lib/site';
 
 export const LicenseActivatorCard: React.FC = () => {
   const [license, setLicense] = useState<VerifiedLicense | null>(null);
   const [input, setInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showRecover, setShowRecover] = useState(false);
+  const [recoverEmail, setRecoverEmail] = useState('');
+  const [recoverBusy, setRecoverBusy] = useState(false);
+  const [recoverResult, setRecoverResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -43,6 +50,14 @@ export const LicenseActivatorCard: React.FC = () => {
     } else {
       setError(res.error || 'Verification failed.');
     }
+  };
+
+  const recover = async () => {
+    setRecoverBusy(true);
+    setRecoverResult(null);
+    const res = await requestLicenseResend(recoverEmail);
+    setRecoverBusy(false);
+    setRecoverResult(res);
   };
 
   if (license) {
@@ -132,6 +147,64 @@ export const LicenseActivatorCard: React.FC = () => {
           {error}
         </p>
       )}
+
+      <div className="mt-4 border-t border-white/5 pt-4">
+        {!showRecover ? (
+          <button
+            type="button"
+            onClick={() => setShowRecover(true)}
+            className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-sky-300"
+          >
+            <Mail className="h-3.5 w-3.5" /> Lost your key? Resend it to your purchase email
+          </button>
+        ) : IS_RECOVERY_CONFIGURED ? (
+          <form
+            className="flex flex-col gap-2 sm:flex-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (recoverEmail.trim() && !recoverBusy) void recover();
+            }}
+          >
+            <label htmlFor="xyz-recover-email" className="sr-only">
+              Purchase email
+            </label>
+            <input
+              id="xyz-recover-email"
+              type="email"
+              required
+              autoComplete="email"
+              value={recoverEmail}
+              onChange={(e) => setRecoverEmail(e.target.value)}
+              placeholder="you@company.com"
+              className="flex-1 rounded-xl border border-white/10 bg-[#090B10] px-4 py-2.5 text-xs text-white placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={recoverBusy || !recoverEmail.trim()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 px-5 py-2.5 text-xs font-semibold text-sky-200 hover:bg-sky-400/10 disabled:opacity-40"
+            >
+              <Mail className="h-4 w-4" />
+              {recoverBusy ? 'Sending…' : 'Resend my key'}
+            </button>
+          </form>
+        ) : (
+          <p className="text-xs text-slate-400">
+            Search your inbox for “XYZ Architect Pro License Key”, or email{' '}
+            <a className="text-sky-300 underline" href={SUPPORT_MAILTO}>
+              {SITE.supportEmail}
+            </a>{' '}
+            from your purchase address and we'll resend it.
+          </p>
+        )}
+        {recoverResult && (
+          <p
+            className={`mt-2 text-xs ${recoverResult.ok ? 'text-emerald-300' : 'text-rose-400'}`}
+            role={recoverResult.ok ? 'status' : 'alert'}
+          >
+            {recoverResult.message}
+          </p>
+        )}
+      </div>
 
       {IS_DEV_MODE && (
         <div className="mt-4 flex items-center justify-between rounded-xl border border-amber-400/20 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">

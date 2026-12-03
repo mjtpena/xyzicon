@@ -1,4 +1,18 @@
-export type VendorId = 'aws' | 'azure' | 'gcp' | 'k8s' | 'entra' | 'ai' | 'generic';
+/** Every icon vendor, in display order. Single source for the web app, ingest script and MCP server. */
+export const VENDOR_IDS = [
+  'aws',
+  'azure',
+  'gcp',
+  'k8s',
+  'ai',
+  'entra',
+  'fabric',
+  'dynamics365',
+  'powerplatform',
+  'generic',
+] as const;
+
+export type VendorId = (typeof VENDOR_IDS)[number];
 
 export interface IconEntry {
   id: string;
@@ -46,6 +60,24 @@ export const VENDOR_META: Record<
     short: 'Entra',
     color: '#0EA5E9',
     description: 'Microsoft Entra ID, Governance, Private Access, and Zero-Trust Identity icons.',
+  },
+  fabric: {
+    label: 'Microsoft Fabric',
+    short: 'Fabric',
+    color: '#117865',
+    description: 'Official Microsoft Fabric item icons: Lakehouse, Warehouse, Eventstream, KQL Database, Notebooks, Pipelines and Power BI.',
+  },
+  dynamics365: {
+    label: 'Dynamics 365',
+    short: 'Dynamics',
+    color: '#0B53CE',
+    description: 'Official Dynamics 365 app icons: Sales, Customer Service, Field Service, Finance, Supply Chain and Business Central.',
+  },
+  powerplatform: {
+    label: 'Power Platform & Copilot',
+    short: 'Power Platform',
+    color: '#742774',
+    description: 'Official Power Platform icons: Power Apps, Power Automate, Power Pages, Dataverse, AI Builder and Copilot Studio.',
   },
   ai: {
     label: 'AI & Agentic Stack',

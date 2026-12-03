@@ -1,0 +1,72 @@
+---
+import LegalLayout from '../layouts/LegalLayout.astro';
+import { SITE, SUPPORT_MAILTO } from '../lib/site';
+
+const { seller } = SITE;
+---
+
+<LegalLayout
+  title="Privacy Policy"
+  description="What xyzicon.com collects (very little), why, who processes it, and how to reach us."
+  canonicalPath="/privacy"
+>
+  <p>
+    {seller.legalName} (ABN {seller.abn}) operates {SITE.domain}. We collect as little personal information as we can. This
+    policy explains what we do collect and why. We handle personal information in line with the Australian Privacy Principles.
+  </p>
+
+  <h2>Your diagrams stay in your browser</h2>
+  <p>
+    The Studio runs entirely in your browser. Your diagrams, drafts and license are saved in your browser’s local storage and
+    are not sent to us. Share links keep the diagram in the part of the URL after <code>#</code>, which browsers don’t send to
+    servers. Anyone you give a share link to can see that diagram.
+  </p>
+
+  <h2>No analytics or tracking</h2>
+  <p>We don’t use analytics, advertising or tracking cookies.</p>
+
+  <h2>When you buy XYZ Architect Pro</h2>
+  <ul>
+    <li><strong>Payment:</strong> Stripe processes your payment and collects your card and billing details under its own privacy policy. We receive your email address, name, order reference and payment status, not your card number.</li>
+    <li><strong>License delivery:</strong> our license service (hosted on Cloudflare) creates your key and sends it to your email address using Resend.</li>
+    <li><strong>License records:</strong> we keep your email address, purchase date, order reference and a one-way fingerprint of your key so we can resend lost keys and process refunds. We keep these for as long as your license exists.</li>
+    <li><strong>Refunds:</strong> when a purchase is fully refunded, the key’s fingerprint is added to a public list of revoked keys. The list contains fingerprints only, never emails.</li>
+  </ul>
+
+  <h2>Requests to resend a key</h2>
+  <p>
+    When you ask us to resend a key we use the email address you enter to look up your license, and briefly record your IP
+    address and a fingerprint of the email to prevent abuse. These rate-limit records expire automatically within an hour.
+  </p>
+
+  <h2>Services that receive limited technical data</h2>
+  <ul>
+    <li><strong>GitHub Pages</strong> hosts the Site and, like any web host, processes your IP address to serve pages.</li>
+    <li><strong>Google Fonts</strong> serves the Site’s fonts, so Google receives your IP address when pages load.</li>
+    <li><strong>Cloudflare</strong> runs our license service. Your browser checks the revoked-key list at most once a day; no personal information is sent.</li>
+    <li><strong>Stripe</strong> and <strong>Resend</strong>, as described above.</li>
+  </ul>
+  <p>Some of these providers process data outside Australia, including in the United States.</p>
+
+  <h2>The MCP server</h2>
+  <p>
+    The open-source <code>@xyzicon/mcp</code> server runs on your own computer. It may download icon images from {SITE.domain},
+    which, like any web request, reveals your IP address to our host.
+  </p>
+
+  <h2>Your choices and rights</h2>
+  <p>
+    You can ask to access, correct or delete the personal information we hold about you by emailing
+    <a href={SUPPORT_MAILTO}>{SITE.supportEmail}</a>. If we delete your license record we can no longer resend your key, but a key
+    you already have keeps working. If you’re unhappy with how we handled your information you can contact us, and you may
+    also complain to the Office of the Australian Information Commissioner (oaic.gov.au) or your local data protection authority.
+  </p>
+
+  <h2>Changes</h2>
+  <p>We’ll update this page if our practices change and update the date above.</p>
+
+  <h2>Contact</h2>
+  <p>
+    {seller.legalName}, {seller.city}, {seller.country} — <a href={SUPPORT_MAILTO}>{SITE.supportEmail}</a>
+  </p>
+</LegalLayout>

@@ -1,4 +1,4 @@
-import { resolveIconSlug } from '../catalog';
+import { resolveIconMatch, resolveIconSlug } from '../catalog';
 import { sanitizeHexColor } from '../url-state/codec';
 import type {
   DiagramEdge,
@@ -14,6 +14,17 @@ import type {
 export interface ParseResult {
   graph: DiagramGraph;
   errors: string[];
+  /** Non-fatal issues: icon typos that were fuzzy-matched or fell back, undeclared edge endpoints. */
+  warnings: string[];
+}
+
+/** Edge ids derived from endpoints stay stable while the user types elsewhere in the DSL. */
+function stableEdgeId(source: string, target: string, taken: Set<string>): string {
+  const base = `e_${source}__${target}`;
+  let id = base;
+  for (let n = 2; taken.has(id); n++) id = `${base}_${n}`;
+  taken.add(id);
+  return id;
 }
 
 const VALID_PULSES = new Set<PulseColor>(['cyan', 'amber', 'emerald', 'rose', 'none']);
@@ -58,6 +69,8 @@ function stripTrailingComment(line: string): string {
  */
 export function parseXyzDsl(source: string): ParseResult {
   const errors: string[] = [];
+  const warnings: string[] = [];
+  const edgeIds = new Set<string>();
   let title = 'XYZ Architecture Diagram';
   let theme: DiagramTheme = 'executive-dark';
   let view: DiagramView = 'isometric';
@@ -160,7 +173,7 @@ export function parseXyzDsl(source: string): ParseResult {
       }
 
       edges.push({
-        id: `e_${edges.length + 1}`,
+        id: stableEdgeId(sourceId, targetId, edgeIds),
         source: sourceId,
         target: targetId,
         label: rawLabel ? unescapeQuoted(rawLabel) : undefined,
@@ -182,7 +195,12 @@ export function parseXyzDsl(source: string): ParseResult {
         errors.push(`Line ${i + 1}: Duplicate node id "${id}"`);
         continue;
       }
-      const resolved = resolveIconSlug(rawIcon);
+      const { entry: resolved, match } = resolveIconMatch(rawIcon);
+      if (match === 'fuzzy') {
+        warnings.push(`Line ${i + 1}: Unknown icon "${rawIcon}", using closest match "${resolved.id}"`);
+      } else if (match === 'unknown') {
+        warnings.push(`Line ${i + 1}: Unknown icon "${rawIcon}", using "${resolved.id}"`);
+      }
       const node: DiagramNode = {
         id,
         icon: resolved.id,
@@ -203,7 +221,11 @@ export function parseXyzDsl(source: string): ParseResult {
   }
 
   // Ensure any edge endpoint without an explicit node declaration gets a sensible placeholder node
+  const placeholders = new Set<string>();
   for (const edge of edges) {
+    for (const end of [edge.source, edge.target]) {
+      if (!nodeMap.has(end) && !placeholders.has(end)) placeholders.add(end);
+    }
     if (!nodeMap.has(edge.source)) {
       const resolved = resolveIconSlug(edge.source);
       const n: DiagramNode = { id: edge.source, icon: resolved.id, label: edge.source };
@@ -230,6 +252,10 @@ export function parseXyzDsl(source: string): ParseResult {
       edges,
     },
     errors,
+    warnings: [
+      ...warnings,
+      ...Array.from(placeholders, (id) => `Edge endpoint "${id}" has no node declaration; added a placeholder node`),
+    ],
   };
 }
 
