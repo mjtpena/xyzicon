@@ -149,7 +149,9 @@ export function samplePolyline(pts: Point2D[], t: number): Point2D {
     total += d;
   }
   if (total === 0) return pts[0];
-  let dist = ((t % 1) + 1) % 1 * total;
+  if (t === 0) return pts[0];
+  if (t === 1) return pts[pts.length - 1];
+  let dist = (((t % 1) + 1) % 1) * total;
   for (let i = 0; i < segLens.length; i++) {
     if (dist <= segLens[i] || i === segLens.length - 1) {
       const localT = segLens[i] === 0 ? 0 : dist / segLens[i];

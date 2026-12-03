@@ -1,23 +1,18 @@
 import { NODE_HEIGHT, NODE_WIDTH } from '../layout/elk';
 import { PULSE_HEX, type DiagramGraph } from '../studio/types';
-import { preloadGraphSvgs } from './svg';
-
-function svgToDataUrl(svg: string): string {
-  const b64 =
-    typeof btoa === 'function'
-      ? btoa(unescape(encodeURIComponent(svg.trim())))
-      : Buffer.from(svg.trim(), 'utf8').toString('base64');
-  return `data:image/svg+xml;base64,${b64}`;
-}
+import { sanitizeHexColor } from '../url-state/codec';
+import { preloadGraphSvgs, svgToDataUri } from './svg';
 
 /**
  * Generates a valid Excalidraw v2 `.excalidraw` JSON document with groups,
- * embedded SVG icon files, node cards, labels, and bound arrows.
+ * grouped node cards (card + icon + label + subtitle), embedded SVG files,
+ * and properly bound arrows (`boundElements` + `startBinding`/`endBinding`).
  */
 export async function generateExcalidrawJson(graph: DiagramGraph): Promise<string> {
   const svgMap = await preloadGraphSvgs(graph);
   const isDark = graph.theme === 'executive-dark';
   const strokeColor = isDark ? '#e2e8f0' : '#0f172a';
+  const mutedColor = isDark ? '#94a3b8' : '#475569';
   const cardBg = isDark ? '#121620' : '#ffffff';
   const canvasBg = isDark ? '#090b10' : '#f8fafc';
 
@@ -26,7 +21,14 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
   const now = Date.now();
   let seedCounter = 1001;
 
-  const baseProps = (id: string, x: number, y: number, width: number, height: number) => ({
+  const baseProps = (
+    id: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    groupIds: string[] = []
+  ) => ({
     id,
     x,
     y,
@@ -40,14 +42,14 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
     strokeStyle: 'solid',
     roughness: 0,
     opacity: 100,
-    groupIds: [],
+    groupIds,
     frameId: null,
     roundness: { type: 3 },
     seed: seedCounter++,
     version: 1,
     versionNonce: seedCounter++,
     isDeleted: false,
-    boundElements: [],
+    boundElements: [] as Array<{ id: string; type: string }>,
     updated: now,
     link: null,
     locked: false,
@@ -59,7 +61,8 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
     const gy = g.y ?? 40;
     const gw = g.width ?? 340;
     const gh = g.height ?? 240;
-    const accent = g.color || '#38bdf8';
+    const accent = sanitizeHexColor(g.color, '#38bdf8');
+    const titleText = g.subtitle ? `${g.label.toUpperCase()} — ${g.subtitle}` : g.label.toUpperCase();
     elements.push({
       ...baseProps(`grp_${g.id}`, gx, gy, gw, gh),
       type: 'rectangle',
@@ -71,46 +74,51 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
     elements.push({
       ...baseProps(`grplbl_${g.id}`, gx + 14, gy + 10, gw - 28, 22),
       type: 'text',
-      text: g.label.toUpperCase(),
+      text: titleText,
       fontSize: 13,
       fontFamily: 3,
       textAlign: 'left',
       verticalAlign: 'top',
       strokeColor: accent,
       containerId: null,
-      originalText: g.label.toUpperCase(),
+      originalText: titleText,
       lineHeight: 1.25,
     });
   }
 
-  // Nodes
+  // Nodes (grouped so moving a node moves its icon and labels together)
   const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+  const nodeRectById = new Map<string, any>();
+
   for (const node of graph.nodes) {
     const nx = node.x ?? 80;
     const ny = node.y ?? 80;
     const nw = node.width ?? NODE_WIDTH;
     const nh = node.height ?? NODE_HEIGHT;
     const fileId = `icon_${node.icon.replace(/[^a-zA-Z0-9]/g, '_')}`;
+    const nodeGroupId = `ngrp_${node.id}`;
 
     if (!files[fileId]) {
       files[fileId] = {
         mimeType: 'image/svg+xml',
         id: fileId,
-        dataURL: svgToDataUrl(svgMap.get(node.icon) ?? ''),
+        dataURL: svgToDataUri(svgMap.get(node.icon) ?? ''),
         created: now,
         lastRetrieved: now,
       };
     }
 
-    elements.push({
-      ...baseProps(`node_${node.id}`, nx, ny, nw, nh),
+    const rectEl = {
+      ...baseProps(`node_${node.id}`, nx, ny, nw, nh, [nodeGroupId]),
       type: 'rectangle',
       strokeColor: isDark ? '#334155' : '#cbd5e1',
       backgroundColor: cardBg,
-    });
+    };
+    nodeRectById.set(node.id, rectEl);
+    elements.push(rectEl);
 
     elements.push({
-      ...baseProps(`img_${node.id}`, nx + nw / 2 - 22, ny + 12, 44, 44),
+      ...baseProps(`img_${node.id}`, nx + nw / 2 - 22, ny + 12, 44, 44, [nodeGroupId]),
       type: 'image',
       status: 'saved',
       fileId,
@@ -118,7 +126,7 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
     });
 
     elements.push({
-      ...baseProps(`lbl_${node.id}`, nx + 6, ny + 66, nw - 12, 20),
+      ...baseProps(`lbl_${node.id}`, nx + 6, ny + 64, nw - 12, 18, [nodeGroupId]),
       type: 'text',
       text: node.label,
       fontSize: 13,
@@ -130,23 +138,61 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
       originalText: node.label,
       lineHeight: 1.25,
     });
+
+    if (node.subtitle) {
+      elements.push({
+        ...baseProps(`sub_${node.id}`, nx + 6, ny + 84, nw - 12, 14, [nodeGroupId]),
+        type: 'text',
+        text: node.subtitle,
+        fontSize: 10,
+        fontFamily: 3,
+        textAlign: 'center',
+        verticalAlign: 'top',
+        strokeColor: mutedColor,
+        containerId: null,
+        originalText: node.subtitle,
+        lineHeight: 1.2,
+      });
+    }
   }
 
-  // Edges
+  // Edges with direction-aware anchors and live boundElements registration
   for (const edge of graph.edges) {
     const src = nodeMap.get(edge.source);
     const tgt = nodeMap.get(edge.target);
     if (!src || !tgt) continue;
-    const sx = (src.x ?? 80) + (src.width ?? NODE_WIDTH);
-    const sy = (src.y ?? 80) + (src.height ?? NODE_HEIGHT) / 2;
-    const tx = tgt.x ?? 260;
-    const ty = (tgt.y ?? 80) + (tgt.height ?? NODE_HEIGHT) / 2;
+
+    const sw = src.width ?? NODE_WIDTH;
+    const sh = src.height ?? NODE_HEIGHT;
+    const tw = tgt.width ?? NODE_WIDTH;
+    const th = tgt.height ?? NODE_HEIGHT;
+    const scx = (src.x ?? 80) + sw / 2;
+    const scy = (src.y ?? 80) + sh / 2;
+    const tcx = (tgt.x ?? 260) + tw / 2;
+    const tcy = (tgt.y ?? 80) + th / 2;
+
+    let sx = scx;
+    let sy = scy;
+    let tx = tcx;
+    let ty = tcy;
+    if (Math.abs(tcx - scx) >= Math.abs(tcy - scy)) {
+      sx = tcx >= scx ? (src.x ?? 80) + sw : src.x ?? 80;
+      tx = tcx >= scx ? tgt.x ?? 260 : (tgt.x ?? 260) + tw;
+    } else {
+      sy = tcy >= scy ? (src.y ?? 80) + sh : src.y ?? 80;
+      ty = tcy >= scy ? tgt.y ?? 80 : (tgt.y ?? 80) + th;
+    }
+
     const dx = tx - sx;
     const dy = ty - sy;
-    const stroke = PULSE_HEX[edge.pulse ?? 'cyan'];
+    const stroke = PULSE_HEX[edge.pulse ?? 'cyan'] ?? PULSE_HEX.cyan;
+    const edgeElId = `edge_${edge.id}`;
+
+    nodeRectById.get(src.id)?.boundElements.push({ id: edgeElId, type: 'arrow' });
+    nodeRectById.get(tgt.id)?.boundElements.push({ id: edgeElId, type: 'arrow' });
 
     elements.push({
-      ...baseProps(`edge_${edge.id}`, sx, sy, Math.abs(dx), Math.abs(dy)),
+      ...baseProps(edgeElId, sx, sy, Math.abs(dx), Math.abs(dy)),
       type: 'arrow',
       strokeColor: stroke,
       strokeStyle: edge.dashed ? 'dashed' : 'solid',
@@ -162,7 +208,7 @@ export async function generateExcalidrawJson(graph: DiagramGraph): Promise<strin
 
     if (edge.label) {
       elements.push({
-        ...baseProps(`edgelbl_${edge.id}`, sx + dx / 2 - 40, sy + dy / 2 - 12, 80, 18),
+        ...baseProps(`edgelbl_${edge.id}`, sx + dx / 2 - 44, sy + dy / 2 - 12, 88, 18),
         type: 'text',
         text: edge.label,
         fontSize: 11,

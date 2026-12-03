@@ -65,16 +65,19 @@ server.tool(
         })
       )
       .min(1),
-    edges: z.array(
-      z.object({
-        source: z.string(),
-        target: z.string(),
-        label: z.string().optional(),
-        pulse: z.enum(['cyan', 'amber', 'emerald', 'rose', 'none']).optional(),
-        dashed: z.boolean().optional(),
-        bidirectional: z.boolean().optional(),
-      })
-    ),
+    edges: z
+      .array(
+        z.object({
+          source: z.string(),
+          target: z.string(),
+          label: z.string().optional(),
+          pulse: z.enum(['cyan', 'amber', 'emerald', 'rose', 'none']).optional(),
+          dashed: z.boolean().optional(),
+          bidirectional: z.boolean().optional(),
+          speed: z.number().min(0.25).max(3).optional(),
+        })
+      )
+      .default([]),
   },
   async (args) => {
     const output = createArchitectureDiagram(args);
@@ -90,6 +93,7 @@ server.tool(
             '```text',
             output.dsl,
             '```',
+            ...(output.warnings.length > 0 ? ['', `### Warnings`, ...output.warnings.map((w) => `- ${w}`)] : []),
             '',
             output.instructions,
           ].join('\n'),
@@ -101,7 +105,7 @@ server.tool(
 
 server.tool(
   'list_reference_blueprints',
-  'Return the 20 production Cloud & AI reference architecture blueprints from xyzicon.com to use as structural baselines.',
+  'Return the 24 production Cloud & AI reference architecture blueprints from xyzicon.com to use as structural baselines.',
   {
     category: z.string().optional().describe('Optional category filter (e.g. "AI", "Serverless", "Security", "Data")'),
   },

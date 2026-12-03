@@ -1,5 +1,12 @@
 import { resolveIconSlug } from '../catalog';
-import type { DiagramEdge, DiagramGraph, DiagramGroup, DiagramNode, PulseColor } from '../studio/types';
+import type {
+  DiagramEdge,
+  DiagramGraph,
+  DiagramGroup,
+  DiagramNode,
+  LayoutDirection,
+  PulseColor,
+} from '../studio/types';
 
 export type IacFormat = 'terraform' | 'bicep' | 'docker-compose' | 'mermaid';
 
@@ -84,6 +91,48 @@ function cleanLabel(name: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Extracts a balanced `{ ... }` block starting at the opening brace index.
+ */
+function extractBraceBlock(input: string, openBraceIdx: number): { body: string; endIdx: number } {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = openBraceIdx; i < input.length; i++) {
+    const ch = input[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (!inDouble && ch === "'") {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (inSingle || inDouble) continue;
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return { body: input.slice(openBraceIdx + 1, i), endIdx: i };
+      }
+    }
+  }
+  return { body: input.slice(openBraceIdx + 1), endIdx: input.length };
+}
+
 export function detectIacFormat(input: string): IacFormat {
   if (/^\s*(?:graph|flowchart)\s+(?:LR|RL|TD|TB|BT)/im.test(input)) return 'mermaid';
   if (/^\s*resource\s+"[^"]+"\s+"[^"]+"/m.test(input)) return 'terraform';
@@ -100,18 +149,25 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
   const groups: DiagramGroup[] = [];
   const nodes: DiagramNode[] = [];
   const edges: DiagramEdge[] = [];
+  let direction: LayoutDirection = 'LR';
 
   if (format === 'terraform') {
-    const resourceRegex = /resource\s+"([^"]+)"\s+"([^"]+)"\s*\{([\s\S]*?)^\}/gm;
+    const headerRegex = /resource\s+"([^"]+)"\s+"([^"]+)"\s*\{/g;
     const rawBodies = new Map<string, string>();
+    const rawMeta: Array<{ id: string; resType: string; resName: string }> = [];
     const groupId = 'tf_stack';
     groups.push({ id: groupId, label: 'Terraform Cloud Stack', subtitle: 'Imported from .tf', color: '#38BDF8' });
 
     let m: RegExpExecArray | null;
-    while ((m = resourceRegex.exec(input)) !== null) {
-      const [, resType, resName, body] = m;
+    while ((m = headerRegex.exec(input)) !== null) {
+      const [, resType, resName] = m;
+      const openIdx = m.index + m[0].length - 1;
+      const { body, endIdx } = extractBraceBlock(input, openIdx);
+      headerRegex.lastIndex = endIdx + 1;
+
       const nodeId = `${resType}_${resName}`.replace(/[^a-zA-Z0-9_]/g, '_');
       rawBodies.set(nodeId, body);
+      rawMeta.push({ id: nodeId, resType, resName });
       nodes.push({
         id: nodeId,
         icon: mapResourceType(resType),
@@ -121,10 +177,12 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
       });
     }
 
-    // Infer edges by reference mentions inside resource blocks
-    const nodeRefs = nodes.map((n) => ({
-      id: n.id,
-      refPattern: new RegExp(`\\b${n.subtitle}\\.${n.id.replace(`${n.subtitle}_`, '')}\\b`),
+    // Infer edges using original resource names (preserving hyphens)
+    const nodeRefs = rawMeta.map((meta) => ({
+      id: meta.id,
+      refPattern: new RegExp(
+        `\\b${escapeRegExp(meta.resType)}\\.${escapeRegExp(meta.resName)}(?![a-zA-Z0-9_-])`
+      ),
     }));
 
     for (const [srcId, body] of rawBodies.entries()) {
@@ -141,7 +199,6 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
       }
     }
 
-    // Fallback sequential flow if no explicit cross-references found
     if (edges.length === 0 && nodes.length > 1) {
       for (let i = 0; i < nodes.length - 1; i++) {
         edges.push({
@@ -153,14 +210,18 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
       }
     }
   } else if (format === 'bicep') {
-    const bicepRegex = /resource\s+([a-zA-Z0-9_]+)\s+'([^'@]+)(?:@[^']+)?'\s*=\s*\{([\s\S]*?)^\}/gm;
+    const headerRegex = /resource\s+([a-zA-Z0-9_]+)\s+'([^'@]+)(?:@[^']+)?'(?:\s+existing)?\s*=\s*\{/g;
     const bodies = new Map<string, string>();
     const groupId = 'azure_rg';
     groups.push({ id: groupId, label: 'Azure Resource Group', subtitle: 'Imported from .bicep', color: '#0078D4' });
 
     let m: RegExpExecArray | null;
-    while ((m = bicepRegex.exec(input)) !== null) {
-      const [, symName, providerType, body] = m;
+    while ((m = headerRegex.exec(input)) !== null) {
+      const [, symName, providerType] = m;
+      const openIdx = m.index + m[0].length - 1;
+      const { body, endIdx } = extractBraceBlock(input, openIdx);
+      headerRegex.lastIndex = endIdx + 1;
+
       bodies.set(symName, body);
       nodes.push({
         id: symName,
@@ -172,8 +233,13 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
     }
 
     for (const [srcId, body] of bodies.entries()) {
+      const dependsBlockMatch = body.match(/dependsOn\s*:\s*\[([\s\S]*?)\]/);
+      const dependsBlock = dependsBlockMatch ? dependsBlockMatch[1] : '';
       for (const target of nodes) {
-        if (target.id !== srcId && new RegExp(`\\b${target.id}\\.(?:id|name|properties)`).test(body)) {
+        if (target.id === srcId) continue;
+        const propRef = new RegExp(`\\b${escapeRegExp(target.id)}\\.(?:id|name|properties)\\b`);
+        const depRef = new RegExp(`\\b${escapeRegExp(target.id)}\\b`);
+        if (propRef.test(body) || (dependsBlock && depRef.test(dependsBlock))) {
           edges.push({
             id: `e_${edges.length + 1}`,
             source: srcId,
@@ -189,44 +255,74 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
     groups.push({ id: groupId, label: 'Docker Compose Network', subtitle: 'Imported from docker-compose.yml', color: '#326CE5' });
     const lines = input.split(/\r?\n/);
     let inServices = false;
+    let serviceIndent: number | null = null;
     let currentSvc: string | null = null;
     let inDepends = false;
+    let dependsIndent = 0;
+    let dependsChildIndent: number | null = null;
     const svcImages = new Map<string, string>();
     const dependsList: Array<[string, string]> = [];
 
     for (const line of lines) {
+      if (/^\s*#/.test(line) || /^\s*$/.test(line)) continue;
       if (/^services\s*:/.test(line)) {
         inServices = true;
+        serviceIndent = null;
         continue;
       }
-      if (inServices && /^\S/.test(line) && !line.startsWith('#')) {
+      if (inServices && /^\S/.test(line)) {
         inServices = false;
         currentSvc = null;
+        inDepends = false;
+        dependsChildIndent = null;
         continue;
       }
       if (!inServices) continue;
 
-      const svcMatch = line.match(/^  ([a-zA-Z0-9_-]+)\s*:/);
-      if (svcMatch) {
-        currentSvc = svcMatch[1];
-        inDepends = false;
-        if (!svcImages.has(currentSvc)) svcImages.set(currentSvc, currentSvc);
-        continue;
+      const indent = line.match(/^(\s*)/)?.[1].length ?? 0;
+      if (serviceIndent === null && indent > 0) {
+        serviceIndent = indent;
       }
-      if (currentSvc) {
-        const imgMatch = line.match(/^\s+image\s*:\s*([^\s#]+)/);
-        if (imgMatch) svcImages.set(currentSvc, imgMatch[1]);
-        if (/^\s+depends_on\s*:/.test(line)) {
-          inDepends = true;
+
+      if (serviceIndent !== null && indent === serviceIndent) {
+        const svcMatch = line.trim().match(/^([a-zA-Z0-9_-]+)\s*:/);
+        if (svcMatch) {
+          currentSvc = svcMatch[1];
+          inDepends = false;
+          dependsChildIndent = null;
+          if (!svcImages.has(currentSvc)) svcImages.set(currentSvc, currentSvc);
           continue;
         }
+      }
+
+      if (currentSvc) {
         if (inDepends) {
-          const depItem = line.match(/^\s+-\s+([a-zA-Z0-9_-]+)/);
-          if (depItem) {
-            dependsList.push([currentSvc, depItem[1]]);
-          } else if (!/^\s*$/.test(line)) {
+          if (indent <= dependsIndent) {
             inDepends = false;
+            dependsChildIndent = null;
+          } else {
+            if (dependsChildIndent === null) dependsChildIndent = indent;
+            const listItem = line.trim().match(/^-\s+["']?([a-zA-Z0-9_-]+)["']?/);
+            const mapItem = line.trim().match(/^([a-zA-Z0-9_-]+)\s*:/);
+            if (listItem) {
+              dependsList.push([currentSvc, listItem[1]]);
+              continue;
+            } else if (mapItem && indent === dependsChildIndent) {
+              dependsList.push([currentSvc, mapItem[1]]);
+              continue;
+            }
           }
+        }
+
+        const imgMatch = line.match(/^\s+image\s*:\s*["']?([^\s#"']+)["']?/);
+        if (imgMatch) {
+          svcImages.set(currentSvc, imgMatch[1]);
+          continue;
+        }
+        if (/^\s+depends_on\s*:/.test(line)) {
+          inDepends = true;
+          dependsIndent = indent;
+          dependsChildIndent = null;
         }
       }
     }
@@ -254,6 +350,11 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
     }
   } else {
     // Mermaid flowchart heuristic
+    const dirHeader = input.match(/^\s*(?:graph|flowchart)\s+(LR|RL|TD|TB|BT)/im);
+    if (dirHeader && /^(TD|TB|BT)$/i.test(dirHeader[1])) {
+      direction = 'TB';
+    }
+
     const seen = new Map<string, DiagramNode>();
     const ensureNode = (id: string, label?: string) => {
       if (!seen.has(id)) {
@@ -265,29 +366,60 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
         };
         seen.set(id, n);
         nodes.push(n);
-      } else if (label) {
+      } else if (label && label.trim()) {
         seen.get(id)!.label = label.trim();
       }
     };
 
-    const edgeRegex = /([a-zA-Z0-9_-]+)(?:\[(?:"?([^"\]]+)"?)\]|\((?:"?([^")]+)"?)\))?\s*--(?:>|\s*"?([^"-]+)"?\s*-->|\|([^|]+)\|-->)\s*([a-zA-Z0-9_-]+)(?:\[(?:"?([^"\]]+)"?)\]|\((?:"?([^")]+)"?)\))?/g;
-    let m: RegExpExecArray | null;
-    while ((m = edgeRegex.exec(input)) !== null) {
-      const srcId = m[1];
-      const srcLabel = m[2] || m[3];
-      const edgeLabel = (m[4] || m[5] || '').trim();
-      const tgtId = m[6];
-      const tgtLabel = m[7] || m[8];
-      ensureNode(srcId, srcLabel);
-      ensureNode(tgtId, tgtLabel);
-      const pulse: PulseColor = /ai|llm|vector|embed/i.test(edgeLabel) ? 'emerald' : /event|async|queue/i.test(edgeLabel) ? 'amber' : 'cyan';
-      edges.push({
-        id: `e_${edges.length + 1}`,
-        source: srcId,
-        target: tgtId,
-        label: edgeLabel || undefined,
-        pulse,
-      });
+    const parseNodeToken = (token: string): { id: string; label?: string } | null => {
+      const m = token
+        .trim()
+        .match(/^([a-zA-Z0-9_-]+)(?:\[\(?["']?([^"'\])]+)["']?\)?\]|\(\[?["']?([^"')]+)["']?\]?\)|\{["']?([^"'}]+)["']?\})?$/);
+      if (!m) return null;
+      return { id: m[1], label: m[2] || m[3] || m[4] };
+    };
+
+    // Parse line by line to support chained edges (A --> B --> C), --> |label|, -.->, ==>, <-->
+    const arrowRe = /\s*(<-->|-->|-\.->|==>|--\s*"?([^"-]+?)"?\s*-->)\s*(?:\|([^|]+)\|\s*)?/g;
+    for (const rawLine of input.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('%%') || /^(?:graph|flowchart|subgraph|end)\b/i.test(line)) continue;
+
+      const matches = Array.from(line.matchAll(arrowRe));
+      if (matches.length === 0) continue;
+
+      let cursor = 0;
+      const segments: string[] = [];
+      for (const match of matches) {
+        segments.push(line.slice(cursor, match.index!));
+        cursor = match.index! + match[0].length;
+      }
+      segments.push(line.slice(cursor));
+
+      for (let i = 0; i < matches.length; i++) {
+        const src = parseNodeToken(segments[i]);
+        const tgt = parseNodeToken(segments[i + 1]);
+        if (!src || !tgt) continue;
+        ensureNode(src.id, src.label);
+        ensureNode(tgt.id, tgt.label);
+
+        const arrowToken = matches[i][1];
+        const edgeLabel = (matches[i][2] || matches[i][3] || '').trim();
+        const pulse: PulseColor = /ai|llm|vector|embed/i.test(edgeLabel)
+          ? 'emerald'
+          : /event|async|queue/i.test(edgeLabel)
+          ? 'amber'
+          : 'cyan';
+        edges.push({
+          id: `e_${edges.length + 1}`,
+          source: src.id,
+          target: tgt.id,
+          label: edgeLabel || undefined,
+          pulse,
+          dashed: arrowToken === '-.->',
+          bidirectional: arrowToken === '<-->',
+        });
+      }
     }
   }
 
@@ -297,7 +429,7 @@ export function importIacToDiagram(input: string, forcedFormat?: IacFormat): {
       title: `Imported ${format.toUpperCase()} Architecture`,
       theme: 'executive-dark',
       view: 'isometric',
-      direction: 'LR',
+      direction,
       animate: true,
       groups,
       nodes,

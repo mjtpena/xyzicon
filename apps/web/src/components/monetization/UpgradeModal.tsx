@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, KeyRound, ShieldCheck, Sparkles, X, ExternalLink, Lock } from 'lucide-react';
 import {
   CHECKOUT_URL,
@@ -20,7 +20,7 @@ const PRO_PERKS = [
   '1080p 60fps Animated Flow Video (.webm) & Looping .gif for PowerPoint, Keynote & LinkedIn',
   'Watermark-Free 4K Isometric 3D PNG & Crisp Vector SVG (Dark, Light & Transparent)',
   'Editable Native PowerPoint (.pptx), Draw.io (.drawio) & Excalidraw (.excalidraw) Exports',
-  'All 20 Production Reference Blueprints unlocked for 1-click cloning & white-label export',
+  'All 24 Production Reference Blueprints unlocked for 1-click cloning & white-label export',
   'Instant Tax Invoice / Receipt for Corporate Expense Cards — $49 One-Time, No Subscription',
 ];
 
@@ -35,6 +35,26 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     type: 'idle',
   });
   const [verifying, setVerifying] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setKeyInput('');
+      setStatus({ type: 'idle' });
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -47,7 +67,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
       saveStoredLicense(res.license);
       setStatus({ type: 'success', msg: `Unlocked for ${res.license.email}` });
       onUnlocked(res.license);
-      setTimeout(() => onClose(), 650);
+      closeTimerRef.current = window.setTimeout(() => onClose(), 650);
     } else {
       setStatus({ type: 'error', msg: res.error || 'Invalid license key.' });
     }
@@ -59,9 +79,13 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Unlock XYZ Architect Pro"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-white/12 bg-[#10141E] shadow-2xl">
         <button
+          type="button"
           onClick={onClose}
           className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
           aria-label="Close modal"
@@ -117,12 +141,22 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
           </div>
 
           <div className="border-t border-white/8 pt-4">
-            <label className="mb-1.5 flex items-center gap-1.5 font-mono text-xs text-slate-400">
+            <label
+              htmlFor="upgrade-license-key"
+              className="mb-1.5 flex items-center gap-1.5 font-mono text-xs text-slate-400"
+            >
               <KeyRound className="h-3.5 w-3.5 text-sky-400" />
               ALREADY HAVE A LICENSE KEY? VERIFY OFFLINE (WEB CRYPTO ED25519)
             </label>
-            <div className="flex gap-2">
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (keyInput.trim() && !verifying) void handleActivate(keyInput);
+              }}
+            >
               <input
+                id="upgrade-license-key"
                 type="text"
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}
@@ -130,19 +164,23 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                 className="flex-1 rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
               />
               <button
-                onClick={() => handleActivate(keyInput)}
+                type="submit"
                 disabled={verifying || !keyInput.trim()}
                 className="rounded-lg border border-white/12 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/15 disabled:opacity-40"
               >
                 {verifying ? 'Verifying…' : 'Activate'}
               </button>
-            </div>
+            </form>
 
             {status.type === 'error' && (
-              <p className="mt-2 text-xs text-rose-400">{status.msg}</p>
+              <p className="mt-2 text-xs text-rose-400" role="alert">
+                {status.msg}
+              </p>
             )}
             {status.type === 'success' && (
-              <p className="mt-2 text-xs text-emerald-400">{status.msg}</p>
+              <p className="mt-2 text-xs text-emerald-400" role="status">
+                {status.msg}
+              </p>
             )}
 
             {IS_DEV_MODE && (
@@ -152,9 +190,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                   DEV MODE: Test Pro exporters with <code className="font-bold">{DEV_DEMO_KEY}</code>
                 </span>
                 <button
+                  type="button"
                   onClick={() => {
                     setKeyInput(DEV_DEMO_KEY);
-                    handleActivate(DEV_DEMO_KEY);
+                    void handleActivate(DEV_DEMO_KEY);
                   }}
                   className="rounded bg-amber-400/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-100 hover:bg-amber-400/30"
                 >

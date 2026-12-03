@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Check, Code2, Copy, Image as ImageIcon, Layers } from 'lucide-react';
 import type { IconEntry } from '../../lib/catalog/types';
+import { svgToReactJsx } from '../../lib/catalog/jsx';
 import { buildIsoPlinth } from '../../lib/isometric/math';
 
 interface IconDetailActionsProps {
@@ -48,9 +49,11 @@ export const IconDetailActions: React.FC<IconDetailActionsProps> = ({ icon, svgI
       flash('Copied 512×512 transparent PNG to clipboard');
     } else {
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(pngBlob);
+      const dlUrl = URL.createObjectURL(pngBlob);
+      a.href = dlUrl;
       a.download = `${icon.slug}-512.png`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
       flash('Downloaded 512×512 PNG');
     }
   };
@@ -61,7 +64,7 @@ export const IconDetailActions: React.FC<IconDetailActionsProps> = ({ icon, svgI
         .split('-')
         .map((s) => s[0].toUpperCase() + s.slice(1))
         .join('') + 'Icon';
-    const jsx = `export function ${name}(props: React.SVGProps<SVGSVGElement>) {\n  return (\n    ${svgInline.replace('<svg ', '<svg {...props} ')}\n  );\n}\n`;
+    const jsx = svgToReactJsx(name, svgInline);
     await navigator.clipboard.writeText(jsx);
     flash(`Copied React component <${name} />`);
   };

@@ -1,3 +1,6 @@
+export const NODE_WIDTH = 156;
+export const NODE_HEIGHT = 112;
+
 export type DiagramTheme = 'executive-dark' | 'executive-light';
 export type DiagramView = '2d' | 'isometric';
 export type LayoutDirection = 'LR' | 'TB';

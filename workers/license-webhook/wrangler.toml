@@ -4,3 +4,16 @@ compatibility_date = "2026-01-01"
 
 [vars]
 RESEND_FROM = "XYZ Architecture Studio <licenses@xyzicon.com>"
+APP_BASE_URL = "https://xyzicon.com"
+XYZICON_LICENSE_KID = "v1"
+
+# Required secrets (configure via `wrangler secret put <NAME>`):
+# - XYZICON_LICENSE_PRIVATE_KEY
+# - LEMONSQUEEZY_WEBHOOK_SECRET
+# - STRIPE_WEBHOOK_SECRET
+# - RESEND_API_KEY
+#
+# Optional KV namespace for cross-isolate webhook idempotency:
+# [[kv_namespaces]]
+# binding = "PROCESSED_EVENTS"
+# id = "<your-kv-namespace-id>"

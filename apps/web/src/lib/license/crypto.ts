@@ -3,17 +3,23 @@ export interface VerifiedLicense {
   email: string;
   tier: 'pro';
   issuedAt: string;
+  kid?: string;
   isDevDemo?: boolean;
 }
 
 const STORAGE_KEY = 'xyzicon_pro_license_v1';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Embedded Ed25519 raw 32-byte public key (base64url) — override via PUBLIC_LICENSE_PUBKEY
-const DEFAULT_PUBLIC_KEY_B64URL = 'hLtDjWpI60ln26RPQq9xWOATZwRaCDQ-Z_ffQZHGkxI';
+// Development-only fallback public key (never used in production builds)
+const DEV_FALLBACK_PUBLIC_KEY_B64URL = 'hLtDjWpI60ln26RPQq9xWOATZwRaCDQ-Z_ffQZHGkxI';
 
 export const CHECKOUT_URL: string =
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_CHECKOUT_URL) ||
   'https://xyzicon.lemonsqueezy.com/checkout/buy/xyz-architect-pro';
+
+export const IS_CHECKOUT_CONFIGURED: boolean = Boolean(
+  typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_CHECKOUT_URL
+);
 
 export const IS_DEV_MODE: boolean = Boolean(
   typeof import.meta !== 'undefined' && (import.meta as any).env?.DEV
@@ -34,6 +40,44 @@ function base64UrlToUint8Array(b64url: string): Uint8Array {
 
 function decodeUtf8(bytes: Uint8Array): string {
   return new TextDecoder().decode(bytes);
+}
+
+/**
+ * Resolve candidate Ed25519 public keys (supporting key rotation via PUBLIC_LICENSE_PUBKEYS JSON map
+ * or single PUBLIC_LICENSE_PUBKEY). Fails closed in production if no key is configured.
+ */
+function resolvePublicKeys(customPubKeyB64Url?: string, kid?: string): string[] {
+  if (customPubKeyB64Url) return [customPubKeyB64Url];
+
+  const env = typeof import.meta !== 'undefined' ? (import.meta as any).env : undefined;
+  const keys: string[] = [];
+
+  if (env?.PUBLIC_LICENSE_PUBKEYS) {
+    try {
+      const map = JSON.parse(String(env.PUBLIC_LICENSE_PUBKEYS)) as Record<string, string>;
+      if (kid && typeof map[kid] === 'string' && map[kid]) {
+        keys.push(map[kid]);
+      } else {
+        for (const val of Object.values(map)) {
+          if (typeof val === 'string' && val) keys.push(val);
+        }
+      }
+    } catch {
+      // Ignore malformed JSON map and fall through to single key
+    }
+  }
+
+  if (typeof env?.PUBLIC_LICENSE_PUBKEY === 'string' && env.PUBLIC_LICENSE_PUBKEY.trim()) {
+    const primary = env.PUBLIC_LICENSE_PUBKEY.trim();
+    if (!keys.includes(primary)) keys.push(primary);
+  }
+
+  // Only allow the embedded dev key in local dev mode — production builds fail closed
+  if (keys.length === 0 && IS_DEV_MODE) {
+    keys.push(DEV_FALLBACK_PUBLIC_KEY_B64URL);
+  }
+
+  return keys;
 }
 
 export async function verifyProLicenseKey(
@@ -68,10 +112,28 @@ export async function verifyProLicenseKey(
   }
 
   const [payloadB64, sigB64] = parts;
-  const pubKeyB64 =
-    customPubKeyB64Url ||
-    (typeof import.meta !== 'undefined' && (import.meta as any).env?.PUBLIC_LICENSE_PUBKEY) ||
-    DEFAULT_PUBLIC_KEY_B64URL;
+
+  // Peek at payload first to read optional `kid` for key rotation
+  let parsed: { email?: unknown; tier?: unknown; issuedAt?: unknown; kid?: unknown };
+  try {
+    const payloadJson = decodeUtf8(base64UrlToUint8Array(payloadB64));
+    parsed = JSON.parse(payloadJson);
+  } catch {
+    return { valid: false, error: 'Malformed license payload.' };
+  }
+
+  if (parsed.tier !== 'pro' || typeof parsed.email !== 'string' || !EMAIL_RE.test(parsed.email.trim())) {
+    return { valid: false, error: 'License payload is invalid or missing a valid email/tier.' };
+  }
+
+  const kid = typeof parsed.kid === 'string' ? parsed.kid : undefined;
+  const candidatePubKeys = resolvePublicKeys(customPubKeyB64Url, kid);
+  if (candidatePubKeys.length === 0) {
+    return {
+      valid: false,
+      error: 'License verification key is not configured for this build.',
+    };
+  }
 
   try {
     const subtle = globalThis.crypto?.subtle;
@@ -79,45 +141,56 @@ export async function verifyProLicenseKey(
       return { valid: false, error: 'Web Crypto API unavailable in this environment.' };
     }
 
-    const rawPubBytes = base64UrlToUint8Array(pubKeyB64);
-    const cryptoKey = await subtle.importKey(
-      'raw',
-      rawPubBytes as unknown as BufferSource,
-      { name: 'Ed25519' },
-      false,
-      ['verify']
-    );
-
     const payloadBytes = new TextEncoder().encode(payloadB64);
     const sigBytes = base64UrlToUint8Array(sigB64);
 
-    const verified = await subtle.verify(
-      { name: 'Ed25519' },
-      cryptoKey,
-      sigBytes as unknown as BufferSource,
-      payloadBytes
-    );
+    let verified = false;
+    for (const pubKeyB64 of candidatePubKeys) {
+      const rawPubBytes = base64UrlToUint8Array(pubKeyB64);
+      const cryptoKey = await subtle.importKey(
+        'raw',
+        rawPubBytes as unknown as BufferSource,
+        { name: 'Ed25519' },
+        false,
+        ['verify']
+      );
+      if (
+        await subtle.verify(
+          { name: 'Ed25519' },
+          cryptoKey,
+          sigBytes as unknown as BufferSource,
+          payloadBytes
+        )
+      ) {
+        verified = true;
+        break;
+      }
+    }
 
     if (!verified) {
       return { valid: false, error: 'License signature verification failed.' };
-    }
-
-    const payloadJson = decodeUtf8(base64UrlToUint8Array(payloadB64));
-    const parsed = JSON.parse(payloadJson) as { email?: string; tier?: string; issuedAt?: string };
-    if (parsed.tier !== 'pro' || !parsed.email) {
-      return { valid: false, error: 'License payload is invalid or missing tier.' };
     }
 
     return {
       valid: true,
       license: {
         key,
-        email: parsed.email,
+        email: parsed.email.trim().toLowerCase(),
         tier: 'pro',
-        issuedAt: parsed.issuedAt || new Date().toISOString().slice(0, 10),
+        issuedAt:
+          typeof parsed.issuedAt === 'string' && parsed.issuedAt
+            ? parsed.issuedAt
+            : new Date().toISOString().slice(0, 10),
+        kid,
       },
     };
   } catch (err) {
+    if (err instanceof DOMException && err.name === 'NotSupportedError') {
+      return {
+        valid: false,
+        error: 'Your browser does not support Web Crypto Ed25519 yet. Please update to a recent Chrome, Edge, Firefox, or Safari.',
+      };
+    }
     return {
       valid: false,
       error: err instanceof Error ? err.message : 'Unable to verify Ed25519 signature.',
@@ -125,12 +198,30 @@ export async function verifyProLicenseKey(
   }
 }
 
+function isValidStoredShape(obj: unknown): obj is VerifiedLicense {
+  if (!obj || typeof obj !== 'object') return false;
+  const rec = obj as Record<string, unknown>;
+  return (
+    typeof rec.key === 'string' &&
+    rec.key.length > 0 &&
+    typeof rec.email === 'string' &&
+    EMAIL_RE.test(rec.email) &&
+    rec.tier === 'pro' &&
+    typeof rec.issuedAt === 'string'
+  );
+}
+
+/**
+ * Reads stored license shape synchronously. Always follow up with `getVerifiedStoredLicense()`
+ * to cryptographically re-verify the signature against tampering.
+ */
 export function getStoredLicense(): VerifiedLicense | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as VerifiedLicense;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isValidStoredShape(parsed)) return null;
     if (parsed.isDevDemo && !IS_DEV_MODE) return null;
     return parsed;
   } catch {
@@ -138,14 +229,59 @@ export function getStoredLicense(): VerifiedLicense | null {
   }
 }
 
+/**
+ * Re-verifies the stored license key's Ed25519 signature. Clears tampered/invalid entries.
+ */
+export async function getVerifiedStoredLicense(
+  customPubKeyB64Url?: string
+): Promise<VerifiedLicense | null> {
+  const stored = getStoredLicense();
+  if (!stored) return null;
+  const res = await verifyProLicenseKey(stored.key, customPubKeyB64Url);
+  if (!res.valid || !res.license) {
+    clearStoredLicense();
+    return null;
+  }
+  return res.license;
+}
+
 export function saveStoredLicense(license: VerifiedLicense): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(license));
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(license));
+  } catch {
+    // Storage may be unavailable in restricted iframes or private mode
+  }
   window.dispatchEvent(new CustomEvent('xyzicon:license-changed', { detail: license }));
 }
 
 export function clearStoredLicense(): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.removeItem(STORAGE_KEY);
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
   window.dispatchEvent(new CustomEvent('xyzicon:license-changed', { detail: null }));
+}
+
+/**
+ * Subscribes to license changes both in the current tab and across browser tabs via `storage` events.
+ */
+export function subscribeLicenseChanges(onChange: (license: VerifiedLicense | null) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handleCustom = (ev: Event) => {
+    const detail = (ev as CustomEvent<VerifiedLicense | null>).detail;
+    onChange(detail ?? null);
+  };
+  const handleStorage = (ev: StorageEvent) => {
+    if (ev.key !== STORAGE_KEY) return;
+    void getVerifiedStoredLicense().then(onChange);
+  };
+  window.addEventListener('xyzicon:license-changed', handleCustom);
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    window.removeEventListener('xyzicon:license-changed', handleCustom);
+    window.removeEventListener('storage', handleStorage);
+  };
 }

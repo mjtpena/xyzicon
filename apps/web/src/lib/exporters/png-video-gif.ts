@@ -8,7 +8,29 @@ import {
 } from '../isometric/math';
 import { NODE_HEIGHT, NODE_WIDTH } from '../layout/elk';
 import { PULSE_HEX, type DiagramGraph } from '../studio/types';
+import { sanitizeHexColor } from '../url-state/codec';
 import { computeDiagramBounds, downloadBlob, preloadGraphSvgs } from './svg';
+
+function drawRoundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
 
 async function loadImageFromSvg(svg: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -112,7 +134,7 @@ export function renderFrameToCanvas(
     const gy = g.y ?? 40;
     const gw = g.width ?? 320;
     const gh = g.height ?? 220;
-    const accent = g.color || '#38BDF8';
+    const accent = sanitizeHexColor(g.color, '#38BDF8');
 
     if (iso) {
       const plate = buildIsoFloorPlate(gx, gy, gw, gh, 10);
@@ -142,7 +164,7 @@ export function renderFrameToCanvas(
       ctx.fillStyle = accent;
       ctx.globalAlpha = 0.06;
       ctx.beginPath();
-      ctx.roundRect(gx, gy, gw, gh, 14);
+      drawRoundRectPath(ctx, gx, gy, gw, gh, 14);
       ctx.fill();
       ctx.globalAlpha = 0.5;
       ctx.strokeStyle = accent;
@@ -153,7 +175,8 @@ export function renderFrameToCanvas(
 
       ctx.fillStyle = accent;
       ctx.font = '600 11px "JetBrains Mono", monospace';
-      ctx.fillText(g.label.toUpperCase(), gx + 16, gy + 24);
+      const titleText = g.subtitle ? `${g.label.toUpperCase()} — ${g.subtitle}` : g.label.toUpperCase();
+      ctx.fillText(titleText, gx + 16, gy + 24);
     }
   }
 
@@ -170,7 +193,8 @@ export function renderFrameToCanvas(
     const tx = (tgt.x ?? 260) + (tgt.width ?? NODE_WIDTH) / 2;
     const ty = (tgt.y ?? 80) + (tgt.height ?? NODE_HEIGHT) / 2;
     const pts = buildRoutedEdgePoints(sx, sy, tx, ty, iso, 16);
-    const stroke = PULSE_HEX[edge.pulse ?? 'cyan'];
+    const pulseKey = edge.pulse && edge.pulse in PULSE_HEX ? edge.pulse : 'cyan';
+    const stroke = PULSE_HEX[pulseKey];
 
     ctx.save();
     ctx.strokeStyle = stroke;
@@ -183,7 +207,7 @@ export function renderFrameToCanvas(
     ctx.restore();
 
     // Glowing request pulse + trail
-    if (graph.animate && edge.pulse !== 'none') {
+    if (graph.animate && pulseKey !== 'none') {
       const speed = edge.speed ?? 1;
       const t = (pulsePhase * speed + ei * 0.17) % 1;
       for (let trail = 3; trail >= 0; trail--) {
@@ -208,7 +232,7 @@ export function renderFrameToCanvas(
       ctx.strokeStyle = border;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(mid.x - w / 2, mid.y - 10, w, 20, 6);
+      drawRoundRectPath(ctx, mid.x - w / 2, mid.y - 10, w, 20, 6);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = textMuted;
@@ -232,6 +256,7 @@ export function renderFrameToCanvas(
     const cy = ny + nh / 2;
     const resolved = resolveIconSlug(node.icon);
     const img = images.get(node.icon);
+    const dominant = sanitizeHexColor(resolved.dominantColor, '#38BDF8');
 
     if (iso) {
       const plinth = buildIsoPlinth(cx, cy, 44, 44, 16);
@@ -249,7 +274,7 @@ export function renderFrameToCanvas(
       ctx.fill();
 
       ctx.fillStyle = isDark ? '#161C2A' : '#FFFFFF';
-      ctx.strokeStyle = resolved.dominantColor;
+      ctx.strokeStyle = dominant;
       ctx.lineWidth = 1.4;
       drawPolygon(ctx, plinth.top);
       ctx.fill();
@@ -275,11 +300,11 @@ export function renderFrameToCanvas(
       ctx.strokeStyle = border;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.roundRect(nx, ny, nw, nh, 12);
+      drawRoundRectPath(ctx, nx, ny, nw, nh, 12);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = resolved.dominantColor;
+      ctx.fillStyle = dominant;
       ctx.fillRect(nx + 10, ny, nw - 20, 3);
 
       if (img) {
@@ -332,11 +357,27 @@ export async function exportDiagramPng(
   });
 }
 
+function selectSupportedWebmMime(): string | null {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  for (const mime of candidates) {
+    if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return null;
+}
+
 export async function exportAnimatedWebm(
   graph: DiagramGraph,
   options: { fps?: number; durationSec?: number; width?: number; height?: number; background?: 'theme' | 'transparent' } = {},
   onProgress?: (pct: number) => void
 ): Promise<Blob> {
+  const mimeType = selectSupportedWebmMime();
+  if (!mimeType) {
+    throw new Error('WebM video recording is not supported in this browser. Use GIF export or Chrome/Edge/Firefox.');
+  }
+
   const fps = options.fps ?? 30;
   const durationSec = options.durationSec ?? 4;
   const width = options.width ?? 1920;
@@ -349,35 +390,39 @@ export async function exportAnimatedWebm(
   const images = await preloadIconImages(graph);
 
   const stream = canvas.captureStream(fps);
-  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-    ? 'video/webm;codecs=vp9'
-    : 'video/webm';
   const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (e) => {
     if (e.data.size > 0) chunks.push(e.data);
   };
 
-  const done = new Promise<Blob>((resolve) => {
-    recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }));
+  const done = new Promise<Blob>((resolve, reject) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+    recorder.onerror = (ev) => reject(new Error(`MediaRecorder error: ${(ev as any)?.error?.message || 'recording failed'}`));
   });
 
-  recorder.start();
-  const totalFrames = fps * durationSec;
-  const frameInterval = 1000 / fps;
+  try {
+    recorder.start();
+    const totalFrames = fps * durationSec;
+    const frameInterval = 1000 / fps;
 
-  for (let f = 0; f < totalFrames; f++) {
-    const phase = f / totalFrames;
-    renderFrameToCanvas(ctx, width, height, { ...graph, animate: true }, images, phase, {
-      background: options.background ?? 'theme',
-      watermark: false,
-    });
-    onProgress?.(Math.round(((f + 1) / totalFrames) * 100));
-    await new Promise((r) => setTimeout(r, frameInterval));
+    for (let f = 0; f < totalFrames; f++) {
+      const phase = f / totalFrames;
+      renderFrameToCanvas(ctx, width, height, { ...graph, animate: true }, images, phase, {
+        background: options.background ?? 'theme',
+        watermark: false,
+      });
+      onProgress?.(Math.round(((f + 1) / totalFrames) * 100));
+      await new Promise((r) => setTimeout(r, frameInterval));
+    }
+
+    if (recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+    return await done;
+  } finally {
+    stream.getTracks().forEach((track) => track.stop());
   }
-
-  recorder.stop();
-  return done;
 }
 
 export async function exportAnimatedGif(
@@ -411,7 +456,6 @@ export async function exportAnimatedGif(
     const index = applyPalette(data, palette);
     gif.writeFrame(index, width, height, { palette, delay: delayMs, repeat: 0 });
     onProgress?.(Math.round(((f + 1) / totalFrames) * 100));
-    // Yield to browser paint loop so progress bar updates smoothly
     await new Promise((r) => setTimeout(r, 0));
   }
 

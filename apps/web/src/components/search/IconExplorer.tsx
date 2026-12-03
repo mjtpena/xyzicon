@@ -8,6 +8,8 @@ import {
   type IconEntry,
   type VendorId,
 } from '../../lib/catalog';
+import { svgToReactJsx } from '../../lib/catalog/jsx';
+import { utf8ToBase64 } from '../../lib/exporters/svg';
 
 interface IconExplorerProps {
   initialVendor?: VendorId | 'all';
@@ -111,14 +113,14 @@ export const IconExplorer: React.FC<IconExplorerProps> = ({
   const handleCopyReact = async (icon: IconEntry) => {
     const svg = await loadIconSvg(icon.id);
     const compName = `${toPascalCase(icon.slug)}Icon`;
-    const jsx = `export function ${compName}(props: React.SVGProps<SVGSVGElement>) {\n  return (\n    ${svg.replace('<svg ', '<svg {...props} ')}\n  );\n}\n`;
+    const jsx = svgToReactJsx(compName, svg);
     await navigator.clipboard.writeText(jsx);
     flash(`Copied React JSX component <${compName} />`);
   };
 
   const handleCopyExcalidraw = async (icon: IconEntry) => {
     const svg = await loadIconSvg(icon.id);
-    const b64 = btoa(unescape(encodeURIComponent(svg)));
+    const b64 = utf8ToBase64(svg);
     const payload = {
       type: 'excalidraw/clipboard',
       elements: [
@@ -192,7 +194,7 @@ export const IconExplorer: React.FC<IconExplorerProps> = ({
       <div
         className={`grid gap-3 ${
           compact
-            ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6'
+            ? 'grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8'
             : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6'
         }`}
       >

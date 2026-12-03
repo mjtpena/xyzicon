@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Check,
@@ -11,14 +11,17 @@ import {
   LayoutGrid,
   Lock,
   Moon,
+  PanelLeft,
   Pause,
   Play,
   Plus,
+  Redo2,
   Search,
   Share2,
   Sparkles,
   Sun,
   Trash2,
+  Undo2,
   Wand2,
 } from 'lucide-react';
 import { BLUEPRINTS, getBlueprintBySlug } from '../../data/blueprints';
@@ -37,8 +40,9 @@ import { exportDiagramPptx } from '../../lib/exporters/pptx';
 import { downloadBlob, renderDiagramToSvg } from '../../lib/exporters/svg';
 import { computeElkLayout } from '../../lib/layout/elk';
 import {
-  getStoredLicense,
+  getVerifiedStoredLicense,
   saveStoredLicense,
+  subscribeLicenseChanges,
   verifyProLicenseKey,
   type VerifiedLicense,
 } from '../../lib/license/crypto';
@@ -47,7 +51,12 @@ import {
   type DiagramGraph,
   type PulseColor,
 } from '../../lib/studio/types';
-import { buildShareUrl, decodeDiagramFromHash, encodeDiagramToHash } from '../../lib/url-state/codec';
+import {
+  buildShareUrl,
+  decodeDiagramFromHash,
+  encodeDiagramToHash,
+  hasComputedPositions,
+} from '../../lib/url-state/codec';
 import { UpgradeModal } from '../monetization/UpgradeModal';
 import { DiagramCanvas } from './DiagramCanvas';
 
@@ -84,43 +93,191 @@ export const StudioApp: React.FC = () => {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportProgress, setExportProgress] = useState<{ label: string; pct: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [dockOpen, setDockOpen] = useState(true);
+  const [history, setHistory] = useState<{ past: DiagramGraph[]; future: DiagramGraph[] }>({
+    past: [],
+    future: [],
+  });
+
+  const toastTimerRef = useRef<number | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  const dslTimerRef = useRef<number | null>(null);
+  const dslLayoutSeqRef = useRef(0);
 
   const flash = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 2800);
   }, []);
 
-  const applyAutoLayout = useCallback(async (inputGraph: DiagramGraph) => {
-    const laidOut = await computeElkLayout(inputGraph);
-    setGraph(laidOut);
-    setDslText(serializeXyzDsl(laidOut));
-    return laidOut;
-  }, []);
-
-  // Hydrate license + URL hash (#d=...) or query params (?blueprint=... / ?add=...)
   useEffect(() => {
-    setLicense(getStoredLicense());
-    const onLicChange = () => setLicense(getStoredLicense());
-    window.addEventListener('xyzicon:license-changed', onLicChange);
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (dslTimerRef.current !== null) window.clearTimeout(dslTimerRef.current);
+    };
+  }, []);
+
+  const commitGraph = useCallback((next: DiagramGraph, syncDsl = true) => {
+    setGraph((prev) => {
+      setHistory((h) => ({ past: [...h.past.slice(-29), prev], future: [] }));
+      return next;
+    });
+    if (syncDsl) setDslText(serializeXyzDsl(next));
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setHistory((h) => {
+      if (h.past.length === 0) return h;
+      const previous = h.past[h.past.length - 1];
+      setGraph((cur) => {
+        setHistory((currH) => ({
+          past: currH.past.slice(0, -1),
+          future: [cur, ...currH.future.slice(0, 29)],
+        }));
+        return previous;
+      });
+      setDslText(serializeXyzDsl(previous));
+      return h;
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistory((h) => {
+      if (h.future.length === 0) return h;
+      const next = h.future[0];
+      setGraph((cur) => {
+        setHistory((currH) => ({
+          past: [...currH.past.slice(-29), cur],
+          future: currH.future.slice(1),
+        }));
+        return next;
+      });
+      setDslText(serializeXyzDsl(next));
+      return h;
+    });
+  }, []);
+
+  const applyAutoLayout = useCallback(async (inputGraph: DiagramGraph, recordHistory = true) => {
+    const laidOut = await computeElkLayout(inputGraph);
+    if (recordHistory) {
+      commitGraph(laidOut, true);
+    } else {
+      setGraph(laidOut);
+      setDslText(serializeXyzDsl(laidOut));
+    }
+    return laidOut;
+  }, [commitGraph]);
+
+  // Close export dropdown on click-outside
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [exportMenuOpen]);
+
+  // Keyboard shortcuts: Undo/Redo, Delete selected, Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        setExportMenuOpen(false);
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
+        return;
+      }
+      if (isEditing) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedNodeId) {
+          e.preventDefault();
+          const next: DiagramGraph = {
+            ...graph,
+            nodes: graph.nodes.filter((n) => n.id !== selectedNodeId),
+            edges: graph.edges.filter((ed) => ed.source !== selectedNodeId && ed.target !== selectedNodeId),
+          };
+          commitGraph(next);
+          setSelectedNodeId(null);
+        } else if (selectedEdgeId) {
+          e.preventDefault();
+          const next: DiagramGraph = {
+            ...graph,
+            edges: graph.edges.filter((ed) => ed.id !== selectedEdgeId),
+          };
+          commitGraph(next);
+          setSelectedEdgeId(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [commitGraph, graph, handleRedo, handleUndo, selectedEdgeId, selectedNodeId]);
+
+  // Hydrate license (with Ed25519 re-verification) + URL hash (#activate=... / #d=...) or query params
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribeLicenseChanges((nextLic) => {
+      if (active) setLicense(nextLic);
+    });
 
     (async () => {
+      let verifiedLicense = await getVerifiedStoredLicense();
+      if (active) setLicense(verifiedLicense);
+
       const params = new URLSearchParams(window.location.search);
-      const activateKey = params.get('activate');
+      const hashClean = window.location.hash.replace(/^#/, '');
+      const hashActivateMatch = hashClean.match(/(?:^|&)activate=([^&]+)/);
+      const activateKey = hashActivateMatch
+        ? decodeURIComponent(hashActivateMatch[1])
+        : params.get('activate');
+
       if (activateKey) {
         const res = await verifyProLicenseKey(activateKey);
         if (res.valid && res.license) {
           saveStoredLicense(res.license);
-          setLicense(res.license);
+          verifiedLicense = res.license;
+          if (active) setLicense(res.license);
           flash(`XYZ Architect Pro activated for ${res.license.email}`);
-          params.delete('activate');
-          const cleanSearch = params.toString() ? `?${params.toString()}` : '';
-          window.history.replaceState(null, '', `${window.location.pathname}${cleanSearch}${window.location.hash}`);
+        } else {
+          flash(res.error || 'Invalid or unverified license key');
         }
+        // Always strip activation key from both query string and hash
+        params.delete('activate');
+        const cleanSearch = params.toString() ? `?${params.toString()}` : '';
+        const cleanHash = hashActivateMatch ? '' : window.location.hash;
+        window.history.replaceState(null, '', `${window.location.pathname}${cleanSearch}${cleanHash}`);
       }
 
       const hashGraph = decodeDiagramFromHash(window.location.hash);
       if (hashGraph) {
-        await applyAutoLayout(hashGraph);
+        if (hasComputedPositions(hashGraph)) {
+          if (active) {
+            setGraph(hashGraph);
+            setDslText(serializeXyzDsl(hashGraph));
+          }
+        } else {
+          await applyAutoLayout(hashGraph, false);
+        }
         flash('Loaded diagram from shareable URL payload');
         return;
       }
@@ -129,7 +286,12 @@ export const StudioApp: React.FC = () => {
       if (bpSlug) {
         const bp = getBlueprintBySlug(bpSlug);
         if (bp) {
-          await applyAutoLayout(bp.graph);
+          if (bp.tier === 'pro' && !verifiedLicense) {
+            if (active) setUpgradeModal({ open: true, feature: bp.title });
+            await applyAutoLayout(DEFAULT_DIAGRAM, false);
+            return;
+          }
+          await applyAutoLayout(bp.graph, false);
           flash(`Loaded blueprint: ${bp.title}`);
           return;
         }
@@ -159,14 +321,17 @@ export const StudioApp: React.FC = () => {
             { id: 'e3', source: 'primary', target: 'ai_obs', label: 'Metrics', pulse: 'amber', dashed: true },
           ],
         };
-        await applyAutoLayout(starter);
+        await applyAutoLayout(starter, false);
         return;
       }
 
-      await applyAutoLayout(DEFAULT_DIAGRAM);
+      await applyAutoLayout(DEFAULT_DIAGRAM, false);
     })();
 
-    return () => window.removeEventListener('xyzicon:license-changed', onLicChange);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [applyAutoLayout, flash]);
 
   const iconResults = useMemo(() => searchIcons(iconQuery, { limit: 48 }), [iconQuery]);
@@ -184,13 +349,26 @@ export const StudioApp: React.FC = () => {
     const { graph: parsed, errors } = parseXyzDsl(next);
     setDslErrors(errors);
     if (parsed.nodes.length > 0) {
-      // Preserve existing positions where IDs match, otherwise auto-layout
       const prevNodes = new Map(graph.nodes.map((n) => [n.id, n]));
-      const needsLayout = parsed.nodes.some((n) => !prevNodes.has(n.id));
+      const prevGroups = new Map(graph.groups.map((g) => [g.id, g]));
+      const needsLayout =
+        parsed.direction !== graph.direction ||
+        parsed.groups.length !== graph.groups.length ||
+        parsed.nodes.some((n) => !prevNodes.has(n.id) || prevNodes.get(n.id)?.groupId !== n.groupId);
+
       if (needsLayout) {
-        computeElkLayout(parsed).then((laid) => setGraph(laid));
+        if (dslTimerRef.current !== null) window.clearTimeout(dslTimerRef.current);
+        const seq = ++dslLayoutSeqRef.current;
+        dslTimerRef.current = window.setTimeout(() => {
+          computeElkLayout(parsed)
+            .then((laid) => {
+              if (dslLayoutSeqRef.current === seq) setGraph(laid);
+            })
+            .catch(() => {
+              // Ignore transient layout errors while typing
+            });
+        }, 180);
       } else {
-        const prevGroups = new Map(graph.groups.map((g) => [g.id, g]));
         setGraph({
           ...parsed,
           groups: parsed.groups.map((g) => ({ ...prevGroups.get(g.id), ...g })),
@@ -252,8 +430,12 @@ export const StudioApp: React.FC = () => {
     const hash = encodeDiagramToHash(graph);
     window.history.replaceState(null, '', hash);
     const full = buildShareUrl(graph, `${window.location.origin}/studio`);
-    await navigator.clipboard.writeText(full);
-    flash('Copied zero-backend shareable URL (#d=...) to clipboard');
+    try {
+      await navigator.clipboard.writeText(full);
+      flash('Copied zero-backend shareable URL (#d=...) to clipboard');
+    } catch {
+      flash('Updated URL bar with shareable #d= diagram link');
+    }
   };
 
   const requirePro = (featureName: string, action: () => Promise<void>) => {
@@ -275,7 +457,16 @@ export const StudioApp: React.FC = () => {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090B10] text-slate-100">
       {/* Top Studio Header Bar */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/8 bg-[#0D1017] px-3 sm:px-4">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setDockOpen((v) => !v)}
+            aria-label={dockOpen ? 'Hide left dock' : 'Show left dock'}
+            title="Toggle Left Dock"
+            className="rounded-lg border border-white/10 bg-[#121620] p-1.5 text-slate-300 hover:border-white/20 hover:text-white"
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
           <a
             href="/"
             className="flex items-center gap-2 font-mono text-sm font-bold tracking-tight text-white"
@@ -304,7 +495,8 @@ export const StudioApp: React.FC = () => {
           {/* 2D <-> 3D Isometric Toggle */}
           <div className="flex rounded-lg border border-white/10 bg-[#121620] p-0.5 font-mono text-xs">
             <button
-              onClick={() => setGraph((g) => ({ ...g, view: '2d' }))}
+              type="button"
+              onClick={() => commitGraph({ ...graph, view: '2d' })}
               className={`rounded-md px-2.5 py-1 transition ${
                 graph.view === '2d'
                   ? 'bg-sky-400/20 text-sky-300'
@@ -314,7 +506,8 @@ export const StudioApp: React.FC = () => {
               2D Flat
             </button>
             <button
-              onClick={() => setGraph((g) => ({ ...g, view: 'isometric' }))}
+              type="button"
+              onClick={() => commitGraph({ ...graph, view: 'isometric' })}
               className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
                 graph.view === 'isometric'
                   ? 'bg-sky-400 text-slate-950 font-semibold'
@@ -326,12 +519,14 @@ export const StudioApp: React.FC = () => {
           </div>
 
           <button
+            type="button"
             onClick={() =>
-              setGraph((g) => ({
-                ...g,
-                theme: g.theme === 'executive-dark' ? 'executive-light' : 'executive-dark',
-              }))
+              commitGraph({
+                ...graph,
+                theme: graph.theme === 'executive-dark' ? 'executive-light' : 'executive-dark',
+              })
             }
+            aria-label="Toggle Dark or Executive Light Slide Theme"
             title="Toggle Dark / Executive Light Slide Theme"
             className="rounded-lg border border-white/10 bg-[#121620] p-2 text-slate-300 hover:border-white/20 hover:text-white"
           >
@@ -343,7 +538,9 @@ export const StudioApp: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setGraph((g) => ({ ...g, animate: !g.animate }))}
+            type="button"
+            onClick={() => commitGraph({ ...graph, animate: !graph.animate })}
+            aria-label="Toggle Animated Data Pulses"
             title="Toggle Animated Data Pulses"
             className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium sm:inline-flex ${
               graph.animate
@@ -353,6 +550,27 @@ export const StudioApp: React.FC = () => {
           >
             {graph.animate ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
             Pulses
+          </button>
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={history.past.length === 0}
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+            className="hidden rounded-lg border border-white/10 bg-[#121620] p-2 text-slate-300 hover:border-white/20 hover:text-white disabled:opacity-35 md:inline-flex"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={history.future.length === 0}
+            aria-label="Redo"
+            title="Redo (Ctrl+Shift+Z)"
+            className="hidden rounded-lg border border-white/10 bg-[#121620] p-2 text-slate-300 hover:border-white/20 hover:text-white disabled:opacity-35 md:inline-flex"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -370,8 +588,9 @@ export const StudioApp: React.FC = () => {
         </div>
 
         {/* Right Actions: Share, Pro Badge, Export */}
-        <div className="relative flex items-center gap-2">
+        <div ref={exportMenuRef} className="relative flex items-center gap-2">
           <button
+            type="button"
             onClick={handleShareUrl}
             className="hidden items-center gap-1.5 rounded-lg border border-white/10 bg-[#121620] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-white/20 sm:inline-flex"
           >
@@ -384,6 +603,7 @@ export const StudioApp: React.FC = () => {
             </span>
           ) : (
             <button
+              type="button"
               onClick={() => setUpgradeModal({ open: true })}
               className="hidden items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 font-mono text-xs font-semibold text-amber-200 hover:bg-amber-500/20 lg:inline-flex"
             >
@@ -392,6 +612,9 @@ export const StudioApp: React.FC = () => {
           )}
 
           <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={exportMenuOpen}
             onClick={() => setExportMenuOpen((v) => !v)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-300"
           >
@@ -400,19 +623,28 @@ export const StudioApp: React.FC = () => {
 
           {/* Export Dropdown */}
           {exportMenuOpen && (
-            <div className="absolute right-0 top-11 z-40 w-72 rounded-xl border border-white/12 bg-[#121620] p-2 shadow-2xl">
+            <div
+              role="menu"
+              className="absolute right-0 top-11 z-40 w-72 rounded-xl border border-white/12 bg-[#121620] p-2 shadow-2xl"
+            >
               <div className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-slate-500">
                 Free Tier Exports
               </div>
               <button
+                type="button"
+                role="menuitem"
                 onClick={async () => {
                   setExportMenuOpen(false);
-                  const blob = await exportDiagramPng(
-                    { ...graph, view: '2d' },
-                    { scale: 1, background: 'theme', watermark: true }
-                  );
-                  triggerDownload(blob, `${slugName}-2d.png`);
-                  flash('Exported 2D PNG');
+                  try {
+                    const blob = await exportDiagramPng(
+                      { ...graph, view: '2d' },
+                      { scale: 1, background: 'theme', watermark: true }
+                    );
+                    triggerDownload(blob, `${slugName}-2d.png`);
+                    flash('Exported 2D PNG');
+                  } catch (err) {
+                    flash(`Export error: ${err instanceof Error ? err.message : 'Unknown error'}`);
+                  }
                 }}
                 className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-white/8"
               >
@@ -568,10 +800,11 @@ export const StudioApp: React.FC = () => {
       </header>
 
       {/* Main Split Workspace */}
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {/* Left Dock: Icons | DSL | IaC | Blueprints */}
-        <aside className="flex w-80 shrink-0 flex-col border-r border-white/8 bg-[#0D1017]">
-          <div className="grid grid-cols-4 border-b border-white/8 p-1 font-mono text-[11px]">
+        {dockOpen && (
+        <aside className="absolute inset-y-0 left-0 z-20 flex w-72 shrink-0 flex-col border-r border-white/8 bg-[#0D1017] shadow-2xl md:static md:w-80 md:shadow-none">
+          <div role="tablist" aria-label="Studio workspace panels" className="grid grid-cols-4 border-b border-white/8 p-1 font-mono text-[11px]">
             {(
               [
                 ['icons', 'Icons', LayoutGrid],
@@ -582,6 +815,9 @@ export const StudioApp: React.FC = () => {
             ).map(([id, label, Icon]) => (
               <button
                 key={id}
+                type="button"
+                role="tab"
+                aria-selected={leftTab === id}
                 onClick={() => setLeftTab(id)}
                 className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 transition ${
                   leftTab === id
@@ -721,6 +957,7 @@ export const StudioApp: React.FC = () => {
             )}
           </div>
         </aside>
+        )}
 
         {/* Center Interactive Canvas */}
         <main className="relative flex-1">
@@ -825,10 +1062,9 @@ export const StudioApp: React.FC = () => {
 
                 <div>
                   <label className="mb-1 block font-mono text-[10px] text-slate-400">CONNECT TO NODE</label>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex max-h-40 flex-wrap gap-1 overflow-y-auto">
                     {graph.nodes
                       .filter((n) => n.id !== selectedNode.id)
-                      .slice(0, 8)
                       .map((target) => (
                         <button
                           key={target.id}
@@ -927,6 +1163,47 @@ export const StudioApp: React.FC = () => {
                     ))}
                   </div>
                 </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitGraph({
+                        ...graph,
+                        edges: graph.edges.map((ed) =>
+                          ed.id === selectedEdge.id ? { ...ed, dashed: !ed.dashed } : ed
+                        ),
+                      })
+                    }
+                    className={`flex-1 rounded border py-1.5 font-mono text-[10px] ${
+                      selectedEdge.dashed
+                        ? 'border-sky-400 bg-sky-400/20 text-white'
+                        : 'border-white/10 bg-[#121620] text-slate-400'
+                    }`}
+                  >
+                    Dashed: {selectedEdge.dashed ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitGraph({
+                        ...graph,
+                        edges: graph.edges.map((ed) =>
+                          ed.id === selectedEdge.id
+                            ? { ...ed, bidirectional: !ed.bidirectional }
+                            : ed
+                        ),
+                      })
+                    }
+                    className={`flex-1 rounded border py-1.5 font-mono text-[10px] ${
+                      selectedEdge.bidirectional
+                        ? 'border-sky-400 bg-sky-400/20 text-white'
+                        : 'border-white/10 bg-[#121620] text-slate-400'
+                    }`}
+                  >
+                    Bi-Dir: {selectedEdge.bidirectional ? 'ON' : 'OFF'}
+                  </button>
+                </div>
               </div>
             )}
           </aside>
@@ -946,7 +1223,11 @@ export const StudioApp: React.FC = () => {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-emerald-400/30 bg-[#0D1F1C] px-4 py-2 text-xs font-medium text-emerald-200 shadow-2xl">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-emerald-400/30 bg-[#0D1F1C] px-4 py-2 text-xs font-medium text-emerald-200 shadow-2xl"
+        >
           <Check className="h-3.5 w-3.5 text-emerald-400" />
           {toast}
         </div>

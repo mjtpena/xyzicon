@@ -3,6 +3,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import { BlueprintPreview } from '../../components/blueprints/BlueprintPreview';
 import { BLUEPRINTS, type BlueprintEntry } from '../../data/blueprints';
 import { serializeXyzDsl } from '../../lib/dsl/parser';
+import { computeElkLayout } from '../../lib/layout/elk';
 
 export function getStaticPaths() {
   return BLUEPRINTS.map((bp) => ({
@@ -17,6 +18,7 @@ interface Props {
 
 const { blueprint } = Astro.props;
 const dsl = serializeXyzDsl(blueprint.graph);
+const laidOutGraph = await computeElkLayout(blueprint.graph);
 
 const jsonLd = {
   '@context': 'https://schema.org',
@@ -76,7 +78,7 @@ const jsonLd = {
       </a>
     </div>
 
-    <BlueprintPreview client:load initialGraph={blueprint.graph} />
+    <BlueprintPreview client:load initialGraph={laidOutGraph} />
 
     <div class="mt-10 grid gap-6 lg:grid-cols-2">
       <div class="rounded-2xl border border-white/8 bg-[#121620] p-6">

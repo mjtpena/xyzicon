@@ -7,8 +7,8 @@ import {
   projectIso,
   samplePolyline,
 } from '../isometric/math';
-import { NODE_HEIGHT, NODE_WIDTH } from '../layout/elk';
-import { PULSE_HEX, type DiagramGraph } from '../studio/types';
+import { NODE_HEIGHT, NODE_WIDTH, PULSE_HEX, type DiagramGraph } from '../studio/types';
+import { sanitizeHexColor } from '../url-state/codec';
 
 export interface SvgExportOptions {
   background?: 'theme' | 'transparent';
@@ -17,21 +17,27 @@ export interface SvgExportOptions {
   includeTitle?: boolean;
 }
 
-function escapeXml(str: string): string {
+export function escapeXml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
-function svgToDataUri(svg: string): string {
-  const clean = svg.trim();
+export function utf8ToBase64(str: string): string {
   if (typeof btoa === 'function') {
-    const encoded = btoa(unescape(encodeURIComponent(clean)));
-    return `data:image/svg+xml;base64,${encoded}`;
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
   }
-  return `data:image/svg+xml;base64,${Buffer.from(clean, 'utf8').toString('base64')}`;
+  return Buffer.from(str, 'utf8').toString('base64');
+}
+
+export function svgToDataUri(svg: string): string {
+  return `data:image/svg+xml;base64,${utf8ToBase64(svg.trim())}`;
 }
 
 export async function preloadGraphSvgs(graph: DiagramGraph): Promise<Map<string, string>> {
@@ -132,6 +138,13 @@ export async function renderDiagramToSvg(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bounds.minX} ${bounds.minY} ${bounds.width} ${bounds.height}" width="${bounds.width}" height="${bounds.height}" font-family="Inter, system-ui, -apple-system, sans-serif">`
   );
 
+  const markerDefs = Object.entries(PULSE_HEX)
+    .map(
+      ([name, hex]) =>
+        `<marker id="xyzArrow-${name}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="${hex}" fill-opacity="0.75"/></marker>`
+    )
+    .join('\n    ');
+
   parts.push(`<defs>
     <filter id="xyzGlow" x="-40%" y="-40%" width="180%" height="180%">
       <feGaussianBlur stdDeviation="3.5" result="blur"/>
@@ -140,6 +153,7 @@ export async function renderDiagramToSvg(
     <pattern id="xyzGrid" width="32" height="32" patternUnits="userSpaceOnUse">
       <circle cx="1" cy="1" r="1" fill="${isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)'}"/>
     </pattern>
+    ${markerDefs}
   </defs>`);
 
   if (bg !== 'none') {
@@ -163,7 +177,7 @@ export async function renderDiagramToSvg(
     const gy = g.y ?? 40;
     const gw = g.width ?? 320;
     const gh = g.height ?? 220;
-    const accent = g.color || '#38BDF8';
+    const accent = sanitizeHexColor(g.color, '#38BDF8');
     if (iso) {
       const plate = buildIsoFloorPlate(gx, gy, gw, gh, 10);
       parts.push(`<polygon points="${plate.left}" fill="${accent}" fill-opacity="0.10"/>`);
@@ -185,7 +199,8 @@ export async function renderDiagramToSvg(
   }
 
   // Edges
-  for (const edge of graph.edges) {
+  for (let idx = 0; idx < graph.edges.length; idx++) {
+    const edge = graph.edges[idx];
     const src = nodeById.get(edge.source);
     const tgt = nodeById.get(edge.target);
     if (!src || !tgt) continue;
@@ -195,14 +210,16 @@ export async function renderDiagramToSvg(
     const ty = (tgt.y ?? 80) + (tgt.height ?? NODE_HEIGHT) / 2;
     const pts = buildRoutedEdgePoints(sx, sy, tx, ty, iso, 16);
     const d = pointsToSvgPath(pts);
-    const stroke = PULSE_HEX[edge.pulse ?? 'cyan'];
+    const pulseKey = edge.pulse && edge.pulse in PULSE_HEX ? edge.pulse : 'cyan';
+    const stroke = PULSE_HEX[pulseKey];
+    const markerAttrs = `${edge.bidirectional ? `marker-start="url(#xyzArrow-${pulseKey})" ` : ''}marker-end="url(#xyzArrow-${pulseKey})"`;
 
     parts.push(
-      `<path d="${d}" fill="none" stroke="${stroke}" stroke-opacity="0.45" stroke-width="2" ${edge.dashed ? 'stroke-dasharray="6 4"' : ''} stroke-linecap="round" stroke-linejoin="round"/>`
+      `<path d="${d}" fill="none" stroke="${stroke}" stroke-opacity="0.45" stroke-width="2" ${edge.dashed ? 'stroke-dasharray="6 4"' : ''} ${markerAttrs} stroke-linecap="round" stroke-linejoin="round"/>`
     );
 
-    if (graph.animate && edge.pulse !== 'none') {
-      const pPos = samplePolyline(pts, pulsePhase);
+    if (graph.animate && pulseKey !== 'none') {
+      const pPos = samplePolyline(pts, (pulsePhase + idx * 0.17) % 1);
       parts.push(
         `<circle cx="${pPos.x.toFixed(1)}" cy="${pPos.y.toFixed(1)}" r="4.5" fill="${stroke}" filter="url(#xyzGlow)"/>`
       );
@@ -235,6 +252,7 @@ export async function renderDiagramToSvg(
     const cy = ny + nh / 2;
     const resolved = resolveIconSlug(node.icon);
     const iconUri = svgToDataUri(svgMap.get(node.icon) ?? '');
+    const dominant = sanitizeHexColor(resolved.dominantColor, '#38BDF8');
 
     if (iso) {
       const plinth = buildIsoPlinth(cx, cy, 44, 44, 16);
@@ -245,7 +263,7 @@ export async function renderDiagramToSvg(
       parts.push(`<polygon points="${plinth.left}" fill="${leftFill}" stroke="${border}" stroke-width="0.8"/>`);
       parts.push(`<polygon points="${plinth.right}" fill="${rightFill}" stroke="${border}" stroke-width="0.8"/>`);
       parts.push(
-        `<polygon points="${plinth.top}" fill="${topFill}" stroke="${resolved.dominantColor}" stroke-opacity="0.65" stroke-width="1.4"/>`
+        `<polygon points="${plinth.top}" fill="${topFill}" stroke="${dominant}" stroke-opacity="0.65" stroke-width="1.4"/>`
       );
       parts.push(
         `<image href="${iconUri}" x="${(plinth.centerTop.x - 24).toFixed(1)}" y="${(plinth.centerTop.y - 34).toFixed(1)}" width="48" height="48"/>`
@@ -263,7 +281,7 @@ export async function renderDiagramToSvg(
         `<rect x="${nx}" y="${ny}" width="${nw}" height="${nh}" rx="12" fill="${surface}" stroke="${border}" stroke-width="1.2"/>`
       );
       parts.push(
-        `<rect x="${nx}" y="${ny}" width="${nw}" height="3" rx="1.5" fill="${resolved.dominantColor}" fill-opacity="0.8"/>`
+        `<rect x="${nx + 10}" y="${ny}" width="${nw - 20}" height="3" rx="1.5" fill="${dominant}" fill-opacity="0.8"/>`
       );
       parts.push(
         `<image href="${iconUri}" x="${(cx - 22).toFixed(1)}" y="${(ny + 14).toFixed(1)}" width="44" height="44"/>`

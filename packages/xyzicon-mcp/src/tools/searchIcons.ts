@@ -1,5 +1,7 @@
 import catalogRaw from '../data/catalog.json' with { type: 'json' };
 
+const BASE_URL = (process.env.XYZICON_BASE_URL || 'https://xyzicon.com').replace(/\/+$/, '');
+
 export interface McpIconEntry {
   id: string;
   vendor: string;
@@ -71,6 +73,8 @@ export function resolveIconId(raw: string): string {
     const [vendor, slug] = clean.split('/', 2);
     const prefixed = byId.get(`${vendor}/${vendor}-${slug}`);
     if (prefixed) return prefixed.id;
+    const aliased = byAlias.get(slug);
+    if (aliased && aliased.vendor === vendor) return aliased.id;
     const vendorHits = searchCloudIcons(slug.replace(/-/g, ' '), vendor, 1);
     if (vendorHits.length > 0) return vendorHits[0].id;
   }
@@ -89,6 +93,6 @@ function formatIconResult(entry: McpIconEntry) {
     slug: entry.slug,
     name: entry.name,
     category: entry.category,
-    url: `https://xyzicon.com/icons/${entry.vendor}/${entry.slug}`,
+    url: `${BASE_URL}/icons/${entry.vendor}/${entry.slug}`,
   };
 }

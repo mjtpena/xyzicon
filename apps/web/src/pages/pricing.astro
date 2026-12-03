@@ -1,12 +1,15 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { LicenseActivatorCard } from '../components/monetization/LicenseActivatorCard';
+import { BLUEPRINTS } from '../data/blueprints';
 import { CHECKOUT_URL } from '../lib/license/crypto';
+
+const totalBlueprints = BLUEPRINTS.length;
 ---
 
 <BaseLayout
   title="Pricing — $49 One-Time XYZ Architect Pro License | xyzicon.com"
-  description="Pay $49 once. Unlock 1080p animated flow videos (.webm/.gif), 4K clean 3D isometric PNG/SVG, editable PowerPoint (.pptx), Draw.io, Excalidraw, and all 20 blueprints."
+  description={`Pay $49 once. Unlock 1080p animated flow videos (.webm/.gif), 4K clean 3D isometric PNG/SVG, editable PowerPoint (.pptx), Draw.io, Excalidraw, and all ${totalBlueprints} blueprints.`}
   canonicalPath="/pricing"
 >
   <main class="mx-auto max-w-5xl px-4 py-14 sm:px-6">
@@ -67,7 +70,7 @@ import { CHECKOUT_URL } from '../lib/license/crypto';
             <li>✓ <strong>4K Watermark-Free 3D Isometric PNG &amp; Vector SVG</strong></li>
             <li>✓ <strong>Native PowerPoint (.pptx)</strong> — Editable shapes + 3D slide</li>
             <li>✓ <strong>Editable Draw.io (.drawio)</strong> &amp; <strong>Excalidraw (.excalidraw)</strong></li>
-            <li>✓ <strong>All 20 Production Reference Blueprints</strong> unlocked</li>
+            <li>✓ <strong>All {totalBlueprints} Production Reference Blueprints</strong> unlocked</li>
             <li>✓ Dark, Executive Light &amp; Transparent slide backgrounds</li>
           </ul>
         </div>

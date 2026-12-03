@@ -16,13 +16,39 @@ interface Props {
 
 const { vendor } = Astro.props;
 const meta = VENDOR_META[vendor];
-const count = ICON_CATALOG.filter((i) => i.vendor === vendor).length;
+const vendorIcons = ICON_CATALOG.filter((i) => i.vendor === vendor);
+const count = vendorIcons.length;
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name: `${meta.label} Architecture Icons`,
+    url: `https://xyzicon.com/icons/${vendor}`,
+    description: meta.description,
+    numberOfItems: count,
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://xyzicon.com/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: `${meta.short} Icons`,
+        item: `https://xyzicon.com/icons/${vendor}`,
+      },
+    ],
+  },
+];
 ---
 
 <BaseLayout
   title={`${meta.label} Architecture Icons (${count} Free SVGs) | xyzicon.com`}
   description={`Download and copy ${count} optimized ${meta.label} SVG & PNG architecture icons, or render them in 3D isometric cloud diagrams in XYZ Architecture Studio.`}
   canonicalPath={`/icons/${vendor}`}
+  jsonLd={jsonLd}
 >
   <main class="mx-auto max-w-7xl px-4 py-12 sm:px-6">
     <nav class="mb-6 flex items-center gap-2 font-mono text-xs text-slate-400">
@@ -50,5 +76,22 @@ const count = ICON_CATALOG.filter((i) => i.vendor === vendor).length;
     </div>
 
     <IconExplorer client:load initialVendor={vendor} limit={96} />
+
+    <!-- Static SSR directory index for search engine crawlers and quick browsing -->
+    <section class="mt-14 border-t border-white/8 pt-10">
+      <h2 class="mb-4 font-mono text-xs font-bold uppercase tracking-wider text-slate-400">
+        Complete {meta.short} Icon Index ({count} SVGs)
+      </h2>
+      <div class="flex flex-wrap gap-2">
+        {vendorIcons.map((icon) => (
+          <a
+            href={`/icons/${icon.vendor}/${icon.slug}`}
+            class="rounded-lg border border-white/8 bg-[#121620] px-2.5 py-1 text-xs text-slate-300 transition hover:border-sky-400/40 hover:text-white"
+          >
+            {icon.name}
+          </a>
+        ))}
+      </div>
+    </section>
   </main>
 </BaseLayout>

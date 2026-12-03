@@ -1,8 +1,7 @@
 import ELKModule from 'elkjs/lib/elk.bundled.js';
-import type { DiagramGraph } from '../studio/types';
+import { NODE_HEIGHT, NODE_WIDTH, type DiagramGraph } from '../studio/types';
 
-export const NODE_WIDTH = 156;
-export const NODE_HEIGHT = 112;
+export { NODE_HEIGHT, NODE_WIDTH };
 const GROUP_PAD_TOP = 54;
 const GROUP_PAD_SIDE = 34;
 const GROUP_PAD_BOTTOM = 34;
@@ -25,6 +24,7 @@ interface ElkNodeSpec {
 export async function computeElkLayout(graph: DiagramGraph): Promise<DiagramGraph> {
   const dir = graph.direction === 'TB' ? 'DOWN' : 'RIGHT';
   const groupIds = new Set(graph.groups.map((g) => g.id));
+  const groupById = new Map(graph.groups.map((g) => [g.id, g]));
 
   // Build hierarchical children map
   const groupChildren = new Map<string, ElkNodeSpec[]>();
@@ -61,9 +61,21 @@ export async function computeElkLayout(graph: DiagramGraph): Promise<DiagramGrap
     });
   }
 
+  // Guard against cyclic parentId chains before nesting groupSpecs
+  const hasCycle = (startId: string, parentId: string): boolean => {
+    const visited = new Set<string>([startId]);
+    let cur: string | undefined = parentId;
+    while (cur) {
+      if (visited.has(cur)) return true;
+      visited.add(cur);
+      cur = groupById.get(cur)?.parentId;
+    }
+    return false;
+  };
+
   for (const g of graph.groups) {
     const spec = groupSpecs.get(g.id)!;
-    if (g.parentId && groupSpecs.has(g.parentId)) {
+    if (g.parentId && groupSpecs.has(g.parentId) && !hasCycle(g.id, g.parentId)) {
       groupSpecs.get(g.parentId)!.children!.push(spec);
     } else {
       rootChildren.push(spec);
@@ -101,8 +113,8 @@ export async function computeElkLayout(graph: DiagramGraph): Promise<DiagramGrap
   const absPos = new Map<string, { x: number; y: number; width: number; height: number }>();
 
   function collect(el: any, offsetX: number, offsetY: number) {
-    const x = (el.x ?? 0) + offsetX;
-    const y = (el.y ?? 0) + offsetY;
+    const x = el.id === 'root' ? offsetX : (el.x ?? 0) + offsetX;
+    const y = el.id === 'root' ? offsetY : (el.y ?? 0) + offsetY;
     if (el.id !== 'root') {
       absPos.set(el.id, {
         x: Math.round(x),
@@ -113,7 +125,7 @@ export async function computeElkLayout(graph: DiagramGraph): Promise<DiagramGrap
     }
     if (Array.isArray(el.children)) {
       for (const child of el.children) {
-        collect(child, el.id === 'root' ? 0 : x, el.id === 'root' ? 0 : y);
+        collect(child, x, y);
       }
     }
   }

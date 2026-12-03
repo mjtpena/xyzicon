@@ -1,3 +1,5 @@
+const BASE_URL = (process.env.XYZICON_BASE_URL || 'https://xyzicon.com').replace(/\/+$/, '');
+
 export const REFERENCE_BLUEPRINTS = [
   { slug: 'enterprise-rag-hybrid-vector-azure', title: 'Enterprise RAG & Hybrid Vector Search on Azure', category: 'AI & Agentic', tier: 'free', vendors: ['azure', 'ai', 'entra'] },
   { slug: 'aws-serverless-event-driven-microservices', title: 'AWS Serverless Event-Driven Microservices', category: 'Cloud Serverless', tier: 'free', vendors: ['aws', 'generic'] },
@@ -19,6 +21,10 @@ export const REFERENCE_BLUEPRINTS = [
   { slug: 'cicd-ephemeral-preview-supply-chain-security', title: 'CI/CD Ephemeral Previews & Supply Chain Security', category: 'Kubernetes & DevOps', tier: 'pro', vendors: ['k8s', 'generic', 'aws'] },
   { slug: 'data-mesh-domain-federation-governance', title: 'Data Mesh Domain-Oriented Federation & Governance', category: 'Data & Streaming', tier: 'pro', vendors: ['generic', 'gcp', 'aws'] },
   { slug: 'b2b-document-intelligence-hitl-workflow', title: 'Automated B2B Document Intelligence & HITL Workflow', category: 'AI & Agentic', tier: 'pro', vendors: ['aws', 'ai', 'generic'] },
+  { slug: 'graph-rag-knowledge-assistant-enterprise', title: 'GraphRAG Knowledge Assistant & Entity Resolution', category: 'AI & Agentic', tier: 'pro', vendors: ['azure', 'ai', 'generic'] },
+  { slug: 'aws-multi-account-control-tower-security', title: 'AWS Multi-Account Control Tower & Security Hub', category: 'Security & Enterprise', tier: 'pro', vendors: ['aws', 'generic'] },
+  { slug: 'gpu-distributed-inference-vllm-cluster', title: 'GPU Distributed LLM Inference Cluster (vLLM / Triton)', category: 'AI & Agentic', tier: 'pro', vendors: ['k8s', 'ai', 'generic'] },
+  { slug: 'gcp-cloud-run-global-saas-platform', title: 'GCP Cloud Run Global Multi-Region SaaS Platform', category: 'Cloud Serverless', tier: 'pro', vendors: ['gcp', 'generic'] },
 ];
 
 export function listReferenceBlueprints(category?: string) {
@@ -27,7 +33,7 @@ export function listReferenceBlueprints(category?: string) {
     : REFERENCE_BLUEPRINTS;
   return items.map((b) => ({
     ...b,
-    pageUrl: `https://xyzicon.com/blueprints/${b.slug}`,
-    studioUrl: `https://xyzicon.com/studio?blueprint=${b.slug}`,
+    pageUrl: `${BASE_URL}/blueprints/${b.slug}`,
+    studioUrl: `${BASE_URL}/studio?blueprint=${b.slug}`,
   }));
 }

@@ -9,8 +9,8 @@ import {
   unprojectIso,
 } from '../../lib/isometric/math';
 import { computeDiagramBounds } from '../../lib/exporters/svg';
-import { NODE_HEIGHT, NODE_WIDTH } from '../../lib/layout/elk';
-import { PULSE_HEX, type DiagramEdge, type DiagramGraph, type DiagramNode } from '../../lib/studio/types';
+import { NODE_HEIGHT, NODE_WIDTH, PULSE_HEX, type DiagramEdge, type DiagramGraph, type DiagramNode } from '../../lib/studio/types';
+import { sanitizeHexColor } from '../../lib/url-state/codec';
 
 interface DiagramCanvasProps {
   graph: DiagramGraph;
@@ -34,21 +34,31 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
   className = '',
 }) => {
   const svgRef = useRef<SVGSVGElement>(null);
+  const frozenBoundsRef = useRef<ReturnType<typeof computeDiagramBounds> | null>(null);
   const [phase, setPhase] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState<{
     type: 'node' | 'pan';
     nodeId?: string;
+    pointerId: number;
     startClientX: number;
     startClientY: number;
     origX: number;
     origY: number;
   } | null>(null);
 
-  // 60fps request-pulse animation loop
+  const hasAnimatedEdges = useMemo(
+    () => graph.animate && graph.edges.some((e) => e.pulse !== 'none'),
+    [graph.animate, graph.edges]
+  );
+
+  // 60fps request-pulse animation loop (respects prefers-reduced-motion & pauses when no pulses)
   useEffect(() => {
-    if (!graph.animate) return;
+    if (!hasAnimatedEdges) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
     let raf = 0;
     let start: number | null = null;
     const tick = (ts: number) => {
@@ -59,9 +69,23 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [graph.animate]);
+  }, [hasAnimatedEdges]);
 
-  const bounds = useMemo(() => computeDiagramBounds(graph), [graph]);
+  // Non-passive wheel listener so preventDefault() blocks page scroll cleanly
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || !interactive) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.08 : 0.92;
+      setZoom((z) => Math.max(0.45, Math.min(2.4, +(z * factor).toFixed(2))));
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, [interactive]);
+
+  const liveBounds = useMemo(() => computeDiagramBounds(graph), [graph]);
+  const bounds = dragging?.type === 'node' && frozenBoundsRef.current ? frozenBoundsRef.current : liveBounds;
   const isDark = graph.theme === 'executive-dark';
   const iso = graph.view === 'isometric';
 
@@ -118,7 +142,17 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     }
   };
 
-  const handlePointerUp = () => setDragging(null);
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (dragging) {
+      try {
+        svgRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture was already released
+      }
+    }
+    frozenBoundsRef.current = null;
+    setDragging(null);
+  };
 
   const vbW = bounds.width / zoom;
   const vbH = bounds.height / zoom;
@@ -133,6 +167,8 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     >
       <svg
         ref={svgRef}
+        role="img"
+        aria-label={graph.title || 'Architecture Diagram Canvas'}
         viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
         className={`h-full w-full ${dragging?.type === 'pan' ? 'cursor-grabbing' : interactive ? 'cursor-grab' : ''}`}
         onPointerDown={(e) => {
@@ -140,8 +176,14 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           if ((e.target as HTMLElement).dataset.role === 'bg') {
             onSelectNode?.(null);
             onSelectEdge?.(null);
+            try {
+              svgRef.current?.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore pointer capture errors
+            }
             setDragging({
               type: 'pan',
+              pointerId: e.pointerId,
               startClientX: e.clientX,
               startClientY: e.clientY,
               origX: pan.x,
@@ -151,13 +193,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
         }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-        onWheel={(e) => {
-          if (!interactive) return;
-          e.preventDefault();
-          const factor = e.deltaY < 0 ? 1.08 : 0.92;
-          setZoom((z) => Math.max(0.45, Math.min(2.4, +(z * factor).toFixed(2))));
-        }}
+        onPointerCancel={handlePointerUp}
       >
         <defs>
           <filter id="studioGlow" x="-40%" y="-40%" width="180%" height="180%">
@@ -193,7 +229,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           const gy = g.y ?? 40;
           const gw = g.width ?? 320;
           const gh = g.height ?? 220;
-          const accent = g.color || '#38BDF8';
+          const accent = sanitizeHexColor(g.color, '#38BDF8');
 
           if (iso) {
             const plate = buildIsoFloorPlate(gx, gy, gw, gh, 10);
@@ -266,7 +302,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           const ty = (tgt.y ?? 80) + (tgt.height ?? NODE_HEIGHT) / 2;
           const pts = buildRoutedEdgePoints(sx, sy, tx, ty, iso, 16);
           const d = pointsToSvgPath(pts);
-          const stroke = PULSE_HEX[edge.pulse ?? 'cyan'];
+          const stroke = PULSE_HEX[edge.pulse ?? 'cyan'] ?? PULSE_HEX.cyan;
           const isSelected = selectedEdgeId === edge.id;
           const mid = samplePolyline(pts, 0.5);
           const speed = edge.speed ?? 1;
@@ -359,9 +395,16 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
             e.stopPropagation();
             onSelectEdge?.(null);
             onSelectNode?.(node.id);
+            frozenBoundsRef.current = liveBounds;
+            try {
+              svgRef.current?.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore pointer capture errors
+            }
             setDragging({
               type: 'node',
               nodeId: node.id,
+              pointerId: e.pointerId,
               startClientX: e.clientX,
               startClientY: e.clientY,
               origX: nx,

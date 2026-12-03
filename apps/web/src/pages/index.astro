@@ -4,9 +4,18 @@ import { HeroMiniStudio } from '../components/studio/HeroMiniStudio';
 import { IconExplorer } from '../components/search/IconExplorer';
 import { BLUEPRINTS } from '../data/blueprints';
 import { ICON_CATALOG, getVendorCounts, VENDOR_META } from '../lib/catalog';
+import { computeElkLayout } from '../lib/layout/elk';
 
 const counts = getVendorCounts();
 const totalIcons = ICON_CATALOG.length;
+const totalBlueprints = BLUEPRINTS.length;
+const heroPresets = await Promise.all(
+  BLUEPRINTS.slice(0, 4).map(async (bp) => ({
+    slug: bp.slug,
+    title: bp.title,
+    graph: await computeElkLayout({ ...bp.graph, view: '2d' }),
+  }))
+);
 
 const jsonLd = {
   '@context': 'https://schema.org',
@@ -57,7 +66,7 @@ const jsonLd = {
             href="/blueprints"
             class="rounded-xl border border-white/12 bg-[#121620] px-6 py-3 text-sm font-semibold text-white transition hover:border-white/25"
           >
-            Browse 20 Blueprints
+            Browse {totalBlueprints} Blueprints
           </a>
           <a
             href="/pricing"
@@ -68,9 +77,9 @@ const jsonLd = {
         </div>
       </div>
 
-      <!-- Interactive Hero Mini-Studio (Flat -> 3D Animated Isometric on load) -->
+      <!-- Interactive Hero Mini-Studio (Pre-laid-out at build time; zero elkjs on homepage) -->
       <div class="mt-10">
-        <HeroMiniStudio client:load />
+        <HeroMiniStudio client:load presets={heroPresets} />
       </div>
     </div>
   </section>
@@ -109,7 +118,7 @@ const jsonLd = {
       </div>
     </div>
 
-    <IconExplorer client:load limit={48} compact />
+    <IconExplorer client:visible limit={48} compact />
   </section>
 
   <!-- MCP SERVER SECTION (VIRAL DEVELOPER TROJAN HORSE) -->
@@ -128,7 +137,7 @@ const jsonLd = {
         <ul class="mt-5 space-y-2 text-xs text-slate-300">
           <li class="font-mono">• <span class="text-sky-300">search_cloud_icons</span> — Fuzzy alias resolver across {totalIcons.toLocaleString()}+ services</li>
           <li class="font-mono">• <span class="text-sky-300">generate_architecture_diagram</span> — Returns live compressed Studio URL + XYZ DSL</li>
-          <li class="font-mono">• <span class="text-sky-300">list_reference_blueprints</span> — Feeds 20 production patterns to your AI agent</li>
+          <li class="font-mono">• <span class="text-sky-300">list_reference_blueprints</span> — Feeds {totalBlueprints} production patterns to your AI agent</li>
         </ul>
       </div>
 
@@ -157,11 +166,11 @@ const jsonLd = {
           Executive Reference Vault
         </div>
         <h2 class="mt-1 text-2xl font-bold text-white sm:text-3xl">
-          20 Production Cloud & AI Architecture Blueprints
+          {totalBlueprints} Production Cloud & AI Architecture Blueprints
         </h2>
       </div>
       <a href="/blueprints" class="font-mono text-xs font-semibold text-sky-400 hover:underline">
-        View all 20 blueprints →
+        View all {totalBlueprints} blueprints →
       </a>
     </div>
 

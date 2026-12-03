@@ -1,6 +1,7 @@
 import PptxGenJS from 'pptxgenjs';
 import { NODE_HEIGHT, NODE_WIDTH } from '../layout/elk';
 import { PULSE_HEX, type DiagramGraph } from '../studio/types';
+import { sanitizeHexColor } from '../url-state/codec';
 import { exportDiagramPng } from './png-video-gif';
 import { computeDiagramBounds, preloadGraphSvgs } from './svg';
 
@@ -87,7 +88,7 @@ export async function exportDiagramPptx(graph: DiagramGraph): Promise<void> {
 
   // Groups
   for (const g of graph.groups) {
-    const accent = (g.color || '#38BDF8').replace('#', '');
+    const accent = sanitizeHexColor(g.color, '#38BDF8').replace('#', '');
     slide1.addShape(pptx.ShapeType.roundRect, {
       x: mapX(g.x ?? 40),
       y: mapY(g.y ?? 40),
@@ -119,7 +120,7 @@ export async function exportDiagramPptx(graph: DiagramGraph): Promise<void> {
     const y1 = mapY((src.y ?? 80) + (src.height ?? NODE_HEIGHT) / 2);
     const x2 = mapX((tgt.x ?? 260) + (tgt.width ?? NODE_WIDTH) / 2);
     const y2 = mapY((tgt.y ?? 80) + (tgt.height ?? NODE_HEIGHT) / 2);
-    const stroke = PULSE_HEX[edge.pulse ?? 'cyan'].replace('#', '');
+    const stroke = (PULSE_HEX[edge.pulse ?? 'cyan'] ?? PULSE_HEX.cyan).replace('#', '');
 
     slide1.addShape(pptx.ShapeType.line, {
       x: Math.min(x1, x2),
@@ -131,18 +132,37 @@ export async function exportDiagramPptx(graph: DiagramGraph): Promise<void> {
       line: {
         color: stroke,
         width: 1.5,
+        beginArrowType: edge.bidirectional ? 'triangle' : 'none',
         endArrowType: 'triangle',
         dashType: edge.dashed ? 'dash' : 'solid',
       },
     });
+
+    if (edge.label) {
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+      slide1.addText(edge.label, {
+        x: mx - 0.65,
+        y: my - 0.14,
+        w: 1.3,
+        h: 0.24,
+        fontSize: 7.5,
+        align: 'center',
+        valign: 'middle',
+        color: mutedHex,
+        fill: { color: cardHex },
+        line: { color: borderHex, width: 0.5 },
+        fontFace: 'Consolas',
+      });
+    }
   }
 
-  // Nodes
+  // Nodes (rasterize icons in parallel)
   const svgs = await preloadGraphSvgs(graph);
-  const pngCache = new Map<string, string>();
-  for (const [k, svg] of svgs.entries()) {
-    pngCache.set(k, await svgToPngDataUrl(svg, 128));
-  }
+  const pngEntries = await Promise.all(
+    Array.from(svgs.entries()).map(async ([k, svg]) => [k, await svgToPngDataUrl(svg, 128)] as const)
+  );
+  const pngCache = new Map<string, string>(pngEntries);
 
   for (const node of graph.nodes) {
     const x = mapX(node.x ?? 80);
@@ -211,6 +231,7 @@ export async function exportDiagramPptx(graph: DiagramGraph): Promise<void> {
     y: 0.2,
     w: 12.93,
     h: 7.1,
+    sizing: { type: 'contain', w: 12.93, h: 7.1 },
   });
 
   const safeSlug = graph.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48) || 'architecture';
