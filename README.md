@@ -13,6 +13,7 @@
 | `workers/license-webhook` | Zero-cost Cloudflare Worker handling signed Lemon Squeezy & Stripe webhooks to mint offline Ed25519 Pro licenses and email 1-click `#activate=` links via Resend. |
 | `scripts/` | Icon catalog ingestion (`ingest-vendor-packs.ts`) and Ed25519 license minting/keypair generation (`generate-license-key.ts`). |
 | `stencils/` & `tools/` | Hand-drawn conceptual stencil artwork modules and QA pipeline. |
+| `wwwroot/` | Source assets only: raw vendor icon packs (`icons/`), generated stencil packs (`stencils/`), and provider metadata (`data/`, from `generate-metadata.py`). Nothing here is served directly. |
 
 ## Quick Start
 
@@ -25,22 +26,33 @@
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm run sync:icons   # generates apps/web/public/icons and apps/web/public/catalog (git-ignored)
 pnpm dev
 ```
 
 ### Typecheck, Tests & Production Build
 
 ```bash
-pnpm run typecheck
-pnpm run test:core
+pnpm run typecheck                  # tsc for apps/web and packages/xyzicon-mcp
+pnpm --filter @xyzicon/web check    # astro check
+pnpm test                           # web unit tests + node --test tools/*.test.mjs
+pnpm run stencils:check             # generated stencil packs are up to date
 pnpm run build
 ```
+
+CI (`.github/workflows/deploy.yml`) runs all of the above before deploying to GitHub Pages.
 
 ### Syncing the Icon Catalog
 
 ```bash
 pnpm run sync:icons
 ```
+
+`scripts/ingest-vendor-packs.ts` writes three outputs:
+
+- `apps/web/public/icons/<vendor>/<slug>.svg` — optimized standalone SVGs.
+- `apps/web/src/data/icons/search-index.json` — the slim index (id, name, category, aliases, tags, color) that is bundled into the site for instant search.
+- `apps/web/public/catalog/<vendor>.json` — per-vendor packs with full entries and inlined core SVGs, fetched lazily by `loadIconSvg` / `loadVendorCatalog` in `apps/web/src/lib/catalog`.
 
 ## Using `@xyzicon/mcp` with AI Coding Agents
 
@@ -81,4 +93,4 @@ This project is licensed under the MIT License. See [LICENSE](LICENSE) for detai
 ## Contact
 
 Michael John Peña — michael.pena@playtimesolutions.com.au
-Project Link: [https://github.com/mjtpena/cloudicons](https://github.com/mjtpena/cloudicons)
+Project Link: [https://github.com/mjtpena/xyzicon](https://github.com/mjtpena/xyzicon)

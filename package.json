@@ -14,7 +14,8 @@
     "stencils:check": "node tools/build-stencils.mjs --check",
     "stencils:review": "node tools/build-stencils.mjs --reviews",
     "test:core": "tsx --test apps/web/src/lib/__tests__/core.test.ts",
-    "test:worker": "tsx --test workers/license-webhook/test/worker.test.ts"
+    "test:worker": "tsx --test workers/license-webhook/test/worker.test.ts",
+    "test": "pnpm --filter @xyzicon/web test && node --test tools/*.test.mjs && pnpm run test:worker"
   },
   "dependencies": {
     "roughjs": "4.6.6",

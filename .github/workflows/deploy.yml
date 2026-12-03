@@ -40,11 +40,19 @@ jobs:
       - name: Sync & normalize icon catalog
         run: pnpm run sync:icons
 
-      - name: Typecheck & run core unit tests
+      - name: Typecheck (tsc + astro check)
         run: |
           pnpm run typecheck
-          pnpm run test:core
+          pnpm --filter @xyzicon/web check
+
+      - name: Unit tests (web core + stencil tools)
+        run: |
+          pnpm --filter @xyzicon/web test
+          node --test tools/*.test.mjs
           pnpm run test:worker
+
+      - name: Verify generated stencils are up to date
+        run: pnpm run stencils:check
 
       - name: Build static site & MCP server
         env:
