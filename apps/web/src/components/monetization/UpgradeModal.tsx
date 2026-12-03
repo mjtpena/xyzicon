@@ -8,6 +8,7 @@ import {
   verifyProLicenseKey,
   type VerifiedLicense,
 } from '../../lib/license/crypto';
+import { useFocusTrap } from '../common/useFocusTrap';
 
 interface UpgradeModalProps {
   open: boolean;
@@ -36,6 +37,8 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   });
   const [verifying, setVerifying] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (!open) {
@@ -76,14 +79,17 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Unlock XYZ Architect Pro"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-white/12 bg-[#10141E] shadow-2xl">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="upgrade-modal-title"
+        className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-white/12 bg-[#10141E] shadow-2xl"
+      >
         <button
           type="button"
           onClick={onClose}
@@ -98,7 +104,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
             <Sparkles className="h-3.5 w-3.5" />
             XYZ ARCHITECT PRO • ONE-TIME LICENSE
           </div>
-          <h2 className="text-xl font-bold tracking-tight text-white">
+          <h2 id="upgrade-modal-title" className="text-xl font-bold tracking-tight text-white">
             {featureName
               ? `Unlock ${featureName} & All Pro Exports`
               : 'Turn Cloud Specs into Animated Executive Slides'}
@@ -157,6 +163,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
             >
               <input
                 id="upgrade-license-key"
+                data-autofocus
                 type="text"
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}

@@ -274,3 +274,94 @@ test('Ed25519 license key minting, verification, key rotation, and fail-closed p
   const failClosed = await verifyProLicenseKey(key);
   assert.equal(failClosed.valid, false);
 });
+
+test('Studio history reducer: commits, coalesced live edits, undo/redo and the 100-step cap', async () => {
+  const { createHistory, historyReducer, HISTORY_LIMIT } = await import('../studio/history.ts');
+  const base: DiagramGraph = { ...DEFAULT_DIAGRAM, title: 'v0' };
+  let s = createHistory(base);
+
+  s = historyReducer(s, { type: 'commit', next: (g) => ({ ...g, title: 'v1' }) });
+  assert.equal(s.graph.title, 'v1');
+  assert.equal(s.past.length, 1);
+
+  // A drag / typing burst is one undo step once flushed
+  for (const t of ['v2a', 'v2b', 'v2c']) {
+    s = historyReducer(s, { type: 'live', key: 'title', next: (g) => ({ ...g, title: t }) });
+  }
+  assert.equal(s.past.length, 1);
+  s = historyReducer(s, { type: 'flush' });
+  assert.equal(s.past.length, 2);
+
+  s = historyReducer(s, { type: 'undo' });
+  assert.equal(s.graph.title, 'v1');
+  s = historyReducer(s, { type: 'undo' });
+  assert.equal(s.graph.title, 'v0');
+  s = historyReducer(s, { type: 'redo' });
+  assert.equal(s.graph.title, 'v1');
+  assert.equal(s.future.length, 1);
+
+  // Undo while a live edit is pending reverts that edit first
+  s = historyReducer(s, { type: 'live', key: 'x', next: (g) => ({ ...g, title: 'typing' }) });
+  s = historyReducer(s, { type: 'undo' });
+  assert.equal(s.graph.title, 'v1');
+  assert.equal(s.future[0].title, 'typing');
+
+  for (let i = 0; i < HISTORY_LIMIT + 20; i++) {
+    s = historyReducer(s, { type: 'commit', next: (g) => ({ ...g, title: `c${i}` }) });
+  }
+  assert.equal(s.past.length, HISTORY_LIMIT);
+  assert.equal(s.future.length, 0);
+});
+
+test('Studio graph ops: groups refit, removal, pasting, DSL merge keeps manual positions', async () => {
+  const ops = await import('../studio/graph-ops.ts');
+  const laid = await computeElkLayout(DEFAULT_DIAGRAM);
+
+  // ELK output already wraps members, so refit is a no-op
+  assert.equal(ops.refitGroups(laid), laid);
+
+  const moved = ops.refitGroups({
+    ...laid,
+    nodes: laid.nodes.map((n) => (n.id === 'db' ? { ...n, x: (n.x ?? 0) + 400 } : n)),
+  });
+  assert.ok((moved.groups[0].width ?? 0) > (laid.groups[0].width ?? 0));
+
+  const withoutGroup = ops.removeGroup(laid, 'prod_vnet');
+  assert.equal(withoutGroup.groups.length, 0);
+  assert.ok(withoutGroup.nodes.every((n) => n.groupId === undefined));
+
+  const withoutNode = ops.removeNode(laid, 'orchestrator');
+  assert.ok(withoutNode.edges.every((e) => e.source !== 'orchestrator' && e.target !== 'orchestrator'));
+
+  const pasted = ops.pasteNode(laid, laid.nodes[1]);
+  assert.equal(pasted.graph.nodes.length, laid.nodes.length + 1);
+  assert.notEqual(pasted.id, laid.nodes[1].id);
+
+  assert.equal(ops.addEdge(laid, 'user', 'api').id, null, 'duplicate edges are rejected');
+  assert.ok(ops.addEdge(laid, 'user', 'llm').id);
+
+  const manual = { ...laid, nodes: laid.nodes.map((n) => (n.id === 'user' ? { ...n, x: -500, y: -300 } : n)) };
+  const parsed = parseXyzDsl(serializeXyzDsl(manual) + '\nextra_node [icon: ai/llm-model, label: "Extra"]').graph;
+  const merged = ops.mergeDslEdit(manual, parsed);
+  assert.equal(merged.needsLayout, false);
+  const user = merged.graph.nodes.find((n) => n.id === 'user')!;
+  assert.equal(user.x, -500);
+  assert.equal(user.y, -300);
+  assert.equal(hasComputedPositions(merged.graph), true);
+});
+
+test('sanitizeDiagramGraph validates opened files and autosaves', async () => {
+  const { sanitizeDiagramGraph } = await import('../url-state/codec.ts');
+  assert.equal(sanitizeDiagramGraph(null), null);
+  assert.equal(sanitizeDiagramGraph({ hello: 'world' }), null);
+  const safe = sanitizeDiagramGraph({
+    nodes: [{ id: 'a', label: 'A', groupId: 'missing' }],
+    edges: [{ source: 'a', target: 'a', pulse: 'nope' }],
+    theme: 'weird',
+  });
+  assert.ok(safe);
+  assert.equal(safe!.theme, 'executive-dark');
+  assert.equal(safe!.nodes[0].groupId, undefined);
+  assert.equal(safe!.nodes[0].icon, 'generic/compute');
+  assert.equal(safe!.edges[0].pulse, 'cyan');
+});
