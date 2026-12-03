@@ -17,7 +17,8 @@ interface Props {
 }
 
 const { blueprint } = Astro.props;
-const dsl = serializeXyzDsl(blueprint.graph);
+// Pro blueprints are paid content: only free starters publish their DSL source.
+const dsl = blueprint.tier === 'free' ? serializeXyzDsl(blueprint.graph) : null;
 const laidOutGraph = await computeElkLayout(blueprint.graph);
 
 const jsonLd = {
@@ -92,12 +93,41 @@ const jsonLd = {
         </ul>
       </div>
 
-      <div class="overflow-hidden rounded-2xl border border-white/8 bg-[#0D1017]">
-        <div class="border-b border-white/8 bg-[#121620] px-4 py-2.5 font-mono text-xs text-slate-400">
-          Canonical XYZ Architecture DSL
+      {dsl ? (
+        <div class="overflow-hidden rounded-2xl border border-white/8 bg-[#0D1017]">
+          <div class="border-b border-white/8 bg-[#121620] px-4 py-2.5 font-mono text-xs text-slate-400">
+            Canonical XYZ Architecture DSL
+          </div>
+          <pre class="max-h-64 overflow-auto p-4 font-mono text-[11px] leading-relaxed text-sky-100"><code>{dsl}</code></pre>
         </div>
-        <pre class="max-h-64 overflow-auto p-4 font-mono text-[11px] leading-relaxed text-sky-100"><code>{dsl}</code></pre>
-      </div>
+      ) : (
+        <div class="flex flex-col justify-between rounded-2xl border border-sky-400/20 bg-sky-500/[0.06] p-6">
+          <div>
+            <h2 class="mb-3 font-mono text-xs font-bold uppercase tracking-wider text-sky-400">
+              Architect Pro Vault Blueprint
+            </h2>
+            <p class="text-sm text-slate-300">
+              The editable source for this blueprint ({blueprint.graph.nodes.length} components,{' '}
+              {blueprint.graph.edges.length} connections) is part of XYZ Architect Pro. Unlock it to customize it in
+              the Studio and export it to PowerPoint, animated WebM/GIF, SVG, draw.io and Excalidraw.
+            </p>
+          </div>
+          <div class="mt-5 flex flex-wrap gap-3">
+            <a
+              href={`/studio?blueprint=${blueprint.slug}`}
+              class="rounded-xl bg-sky-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-300"
+            >
+              Unlock in Studio →
+            </a>
+            <a
+              href="/pricing"
+              class="rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-slate-300 hover:text-white"
+            >
+              See Pro pricing
+            </a>
+          </div>
+        </div>
+      )}
     </div>
   </main>
 </BaseLayout>

@@ -6,6 +6,8 @@ compatibility_date = "2026-01-01"
 RESEND_FROM = "XYZ Architecture Studio <licenses@xyzicon.com>"
 APP_BASE_URL = "https://xyzicon.com"
 XYZICON_LICENSE_KID = "v1"
+# Comma-separated origins allowed to call POST /resend (defaults to APP_BASE_URL).
+# ALLOWED_ORIGINS = "https://xyzicon.com,http://localhost:4321"
 
 # Required secrets (configure via `wrangler secret put <NAME>`):
 # - XYZICON_LICENSE_PRIVATE_KEY
@@ -13,7 +15,14 @@ XYZICON_LICENSE_KID = "v1"
 # - STRIPE_WEBHOOK_SECRET
 # - RESEND_API_KEY
 #
-# Optional KV namespace for cross-isolate webhook idempotency:
-# [[kv_namespaces]]
-# binding = "PROCESSED_EVENTS"
-# id = "<your-kv-namespace-id>"
+# Webhook events to enable at the provider:
+# - Lemon Squeezy: order_created, order_refunded
+# - Stripe:        checkout.session.completed, charge.refunded
+
+# KV namespace for idempotency, license records (lost-key recovery) and the refund revocation list.
+# Create it once and paste the id below:
+#   npx wrangler kv namespace create LICENSE_KV
+# Without this binding, minting still works but refunds, /resend and cross-isolate dedupe are disabled.
+[[kv_namespaces]]
+binding = "LICENSE_KV"
+id = "57b0e4c9158f4d719a3b8687679d183c"

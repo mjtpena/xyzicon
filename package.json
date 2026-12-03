@@ -6,14 +6,15 @@
     "dev": "pnpm --filter @xyzicon/web dev",
     "build": "pnpm --filter @xyzicon/web build && pnpm --filter @xyzicon/mcp build",
     "preview": "pnpm --filter @xyzicon/web preview",
-    "typecheck": "pnpm --filter @xyzicon/web typecheck && pnpm --filter @xyzicon/mcp typecheck",
+    "typecheck": "pnpm --filter @xyzicon/web typecheck && pnpm --filter @xyzicon/mcp typecheck && tsc -p workers/license-webhook",
     "sync:icons": "tsx scripts/ingest-vendor-packs.ts",
     "mint:license": "tsx scripts/generate-license-key.ts",
     "mcp:build": "pnpm --filter @xyzicon/mcp build",
     "stencils": "node tools/build-stencils.mjs",
     "stencils:check": "node tools/build-stencils.mjs --check",
     "stencils:review": "node tools/build-stencils.mjs --reviews",
-    "test:core": "tsx --test apps/web/src/lib/__tests__/core.test.ts"
+    "test:core": "tsx --test apps/web/src/lib/__tests__/core.test.ts",
+    "test:worker": "tsx --test workers/license-webhook/test/worker.test.ts"
   },
   "dependencies": {
     "roughjs": "4.6.6",

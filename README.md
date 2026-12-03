@@ -67,8 +67,12 @@ Generate a production Ed25519 keypair:
 pnpm run mint:license -- --init
 ```
 
-- Set `PUBLIC_LICENSE_PUBKEY` (and `PUBLIC_CHECKOUT_URL`) in GitHub Actions repository variables for `apps/web`.
+- Set `PUBLIC_LICENSE_PUBKEY`, `PUBLIC_CHECKOUT_URL` and `PUBLIC_LICENSE_API_URL` (the deployed worker's URL, e.g. `https://xyzicon-license-webhook.<account>.workers.dev`) in GitHub Actions repository variables for `apps/web`.
 - Set `XYZICON_LICENSE_PRIVATE_KEY`, `LEMONSQUEEZY_WEBHOOK_SECRET`, `STRIPE_WEBHOOK_SECRET`, and `RESEND_API_KEY` via `wrangler secret put` in `workers/license-webhook`.
+- Create the KV namespace (`npx wrangler kv namespace create LICENSE_KV`) and paste its id into `workers/license-webhook/wrangler.toml`.
+- Enable webhook events: Lemon Squeezy `order_created` + `order_refunded`; Stripe `checkout.session.completed` + `charge.refunded`.
+
+The worker also serves `POST /resend` (lost-key recovery, used by the form on `/pricing`) and `GET /revocations` (SHA-256 fingerprints of fully refunded keys). The web app checks that list at most once a day and keeps working offline if the worker is unreachable. Run `pnpm run test:worker` for the worker's unit tests.
 
 ## License & Disclaimer
 

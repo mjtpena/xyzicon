@@ -44,11 +44,13 @@ jobs:
         run: |
           pnpm run typecheck
           pnpm run test:core
+          pnpm run test:worker
 
       - name: Build static site & MCP server
         env:
           PUBLIC_CHECKOUT_URL: ${{ vars.PUBLIC_CHECKOUT_URL }}
           PUBLIC_LICENSE_PUBKEY: ${{ vars.PUBLIC_LICENSE_PUBKEY }}
+          PUBLIC_LICENSE_API_URL: ${{ vars.PUBLIC_LICENSE_API_URL }}
         run: pnpm run build
 
       - name: Ensure GitHub Pages files exist
