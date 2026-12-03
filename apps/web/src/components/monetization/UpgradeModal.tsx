@@ -1,0 +1,170 @@
+import React, { useState } from 'react';
+import { Check, KeyRound, ShieldCheck, Sparkles, X, ExternalLink, Lock } from 'lucide-react';
+import {
+  CHECKOUT_URL,
+  DEV_DEMO_KEY,
+  IS_DEV_MODE,
+  saveStoredLicense,
+  verifyProLicenseKey,
+  type VerifiedLicense,
+} from '../../lib/license/crypto';
+
+interface UpgradeModalProps {
+  open: boolean;
+  onClose: () => void;
+  onUnlocked: (license: VerifiedLicense) => void;
+  featureName?: string;
+}
+
+const PRO_PERKS = [
+  '1080p 60fps Animated Flow Video (.webm) & Looping .gif for PowerPoint, Keynote & LinkedIn',
+  'Watermark-Free 4K Isometric 3D PNG & Crisp Vector SVG (Dark, Light & Transparent)',
+  'Editable Native PowerPoint (.pptx), Draw.io (.drawio) & Excalidraw (.excalidraw) Exports',
+  'All 20 Production Reference Blueprints unlocked for 1-click cloning & white-label export',
+  'Instant Tax Invoice / Receipt for Corporate Expense Cards — $49 One-Time, No Subscription',
+];
+
+export const UpgradeModal: React.FC<UpgradeModalProps> = ({
+  open,
+  onClose,
+  onUnlocked,
+  featureName,
+}) => {
+  const [keyInput, setKeyInput] = useState('');
+  const [status, setStatus] = useState<{ type: 'idle' | 'error' | 'success'; msg?: string }>({
+    type: 'idle',
+  });
+  const [verifying, setVerifying] = useState(false);
+
+  if (!open) return null;
+
+  const handleActivate = async (raw: string) => {
+    setVerifying(true);
+    setStatus({ type: 'idle' });
+    const res = await verifyProLicenseKey(raw);
+    setVerifying(false);
+    if (res.valid && res.license) {
+      saveStoredLicense(res.license);
+      setStatus({ type: 'success', msg: `Unlocked for ${res.license.email}` });
+      onUnlocked(res.license);
+      setTimeout(() => onClose(), 650);
+    } else {
+      setStatus({ type: 'error', msg: res.error || 'Invalid license key.' });
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Unlock XYZ Architect Pro"
+    >
+      <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-white/12 bg-[#10141E] shadow-2xl">
+        <button
+          onClick={onClose}
+          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+          aria-label="Close modal"
+        >
+          <X className="h-5 w-5" />
+        </button>
+
+        <div className="border-b border-white/8 bg-[#0C1018] px-6 py-5">
+          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-sky-400/25 bg-sky-500/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-sky-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            XYZ ARCHITECT PRO • ONE-TIME LICENSE
+          </div>
+          <h2 className="text-xl font-bold tracking-tight text-white">
+            {featureName
+              ? `Unlock ${featureName} & All Pro Exports`
+              : 'Turn Cloud Specs into Animated Executive Slides'}
+          </h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Pay once, use forever. Zero subscriptions — built to expense on a corporate card in 30 seconds.
+          </p>
+        </div>
+
+        <div className="space-y-5 p-6">
+          <ul className="space-y-2.5 text-sm text-slate-300">
+            {PRO_PERKS.map((perk) => (
+              <li key={perk} className="flex items-start gap-2.5">
+                <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <span>{perk}</span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="flex flex-col gap-3 rounded-xl border border-sky-400/20 bg-sky-500/[0.06] p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-bold text-white">$49</span>
+                <span className="font-mono text-xs text-slate-400">USD one-time</span>
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-emerald-300">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Instant tax invoice • Offline Ed25519 license key
+              </div>
+            </div>
+            <a
+              href={CHECKOUT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-400 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-300"
+            >
+              Get Pro License
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </div>
+
+          <div className="border-t border-white/8 pt-4">
+            <label className="mb-1.5 flex items-center gap-1.5 font-mono text-xs text-slate-400">
+              <KeyRound className="h-3.5 w-3.5 text-sky-400" />
+              ALREADY HAVE A LICENSE KEY? VERIFY OFFLINE (WEB CRYPTO ED25519)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+                placeholder="XYZPRO-eyJlbWFpbCI6..."
+                className="flex-1 rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+              />
+              <button
+                onClick={() => handleActivate(keyInput)}
+                disabled={verifying || !keyInput.trim()}
+                className="rounded-lg border border-white/12 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/15 disabled:opacity-40"
+              >
+                {verifying ? 'Verifying…' : 'Activate'}
+              </button>
+            </div>
+
+            {status.type === 'error' && (
+              <p className="mt-2 text-xs text-rose-400">{status.msg}</p>
+            )}
+            {status.type === 'success' && (
+              <p className="mt-2 text-xs text-emerald-400">{status.msg}</p>
+            )}
+
+            {IS_DEV_MODE && (
+              <div className="mt-3 flex items-center justify-between rounded-lg border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <span className="flex items-center gap-1.5 font-mono">
+                  <Lock className="h-3.5 w-3.5" />
+                  DEV MODE: Test Pro exporters with <code className="font-bold">{DEV_DEMO_KEY}</code>
+                </span>
+                <button
+                  onClick={() => {
+                    setKeyInput(DEV_DEMO_KEY);
+                    handleActivate(DEV_DEMO_KEY);
+                  }}
+                  className="rounded bg-amber-400/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-100 hover:bg-amber-400/30"
+                >
+                  Unlock Dev Demo
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

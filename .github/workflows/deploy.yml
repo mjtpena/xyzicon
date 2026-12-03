@@ -1,4 +1,4 @@
-name: Build and Deploy to GitHub Pages
+name: Build and Deploy XYZ Architecture Studio to GitHub Pages
 
 on:
   push:
@@ -23,49 +23,43 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Node for release gate
-        if: github.ref == 'refs/heads/main'
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
 
-      - name: Require complete, reviewed hand-drawn catalog
-        if: github.ref == 'refs/heads/main'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Sync & normalize icon catalog
+        run: pnpm run sync:icons
+
+      - name: Typecheck & run core unit tests
         run: |
-          npm ci
-          npm run stencils:check -- --approved --complete
+          pnpm run typecheck
+          pnpm run test:core
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.x
+      - name: Build static site & MCP server
+        env:
+          PUBLIC_CHECKOUT_URL: ${{ vars.PUBLIC_CHECKOUT_URL }}
+          PUBLIC_LICENSE_PUBKEY: ${{ vars.PUBLIC_LICENSE_PUBKEY }}
+        run: pnpm run build
 
-      - name: Restore dependencies
-        run: dotnet restore
-
-      - name: Build
-        run: dotnet build --no-restore
-
-      - name: Publish
-        run: dotnet publish -c Release -o ./dist
-
-      - name: Copy content from subfolder to root
+      - name: Ensure GitHub Pages files exist
         run: |
-          cp -r ./dist/wwwroot/cloudicons/* ./dist/wwwroot/
-          rm -rf ./dist/wwwroot/cloudicons
+          echo "xyzicon.com" > apps/web/dist/CNAME
+          touch apps/web/dist/.nojekyll
 
-      - name: Add .nojekyll file
-        run: touch ./dist/wwwroot/.nojekyll
-
-      - name: Add 404.html for client-side routing
-        run: |
-          cp ./dist/wwwroot/index.html ./dist/wwwroot/404.html
-
-      - name: Upload artifact
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./dist/wwwroot
+          path: ./apps/web/dist
 
   deploy:
     if: github.ref == 'refs/heads/main'

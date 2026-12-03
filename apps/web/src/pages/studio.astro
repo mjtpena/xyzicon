@@ -1,0 +1,13 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { StudioApp } from '../components/studio/StudioApp';
+---
+
+<BaseLayout
+  title="XYZ Architecture Studio — Interactive 2D & 3D Isometric Cloud Diagrammer"
+  description="Build 2D and 3D isometric cloud & AI architectures with ELK auto-layout, Terraform/Bicep import, live animated data pulses, and export to .pptx, .webm, .drawio, and .excalidraw."
+  canonicalPath="/studio"
+  fullScreen={true}
+>
+  <StudioApp client:only="react" />
+</BaseLayout>

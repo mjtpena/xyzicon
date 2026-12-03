@@ -1,0 +1,90 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { LicenseActivatorCard } from '../components/monetization/LicenseActivatorCard';
+import { CHECKOUT_URL } from '../lib/license/crypto';
+---
+
+<BaseLayout
+  title="Pricing — $49 One-Time XYZ Architect Pro License | xyzicon.com"
+  description="Pay $49 once. Unlock 1080p animated flow videos (.webm/.gif), 4K clean 3D isometric PNG/SVG, editable PowerPoint (.pptx), Draw.io, Excalidraw, and all 20 blueprints."
+  canonicalPath="/pricing"
+>
+  <main class="mx-auto max-w-5xl px-4 py-14 sm:px-6">
+    <div class="mx-auto max-w-2xl text-center">
+      <div class="mb-3 inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-3 py-1 font-mono text-xs text-emerald-300">
+        CORPORATE EXPENSE READY • ZERO SUBSCRIPTIONS
+      </div>
+      <h1 class="text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
+        One-Time <span class="text-sky-400">$49</span> Architect Pro License
+      </h1>
+      <p class="mt-3 text-base text-slate-400">
+        Saves 4+ hours on every client SOW, RFP, and executive architecture review — pays for itself in 15 minutes.
+      </p>
+    </div>
+
+    <!-- Side-by-side Free vs Pro -->
+    <div class="mt-12 grid gap-6 md:grid-cols-2">
+      <div class="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#121620] p-7">
+        <div>
+          <div class="font-mono text-xs uppercase text-slate-400">Starter</div>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span class="text-4xl font-extrabold text-white">$0</span>
+            <span class="font-mono text-xs text-slate-500">forever free</span>
+          </div>
+          <p class="mt-2 text-sm text-slate-400">Everything you need for daily icon lookups and interactive diagramming.</p>
+
+          <ul class="mt-6 space-y-3 text-sm text-slate-300">
+            <li>✓ 1,700+ official AWS, Azure, GCP, K8s & AI icons</li>
+            <li>✓ Zero-signup 1-click Copy SVG, 512px PNG, JSX & Excalidraw</li>
+            <li>✓ Full XYZ Studio + Live 3D Isometric & Pulse Preview</li>
+            <li>✓ Terraform, Bicep, Docker Compose & Mermaid Import</li>
+            <li>✓ Open-source <code class="text-sky-300">@xyzicon/mcp</code> server + shareable URLs</li>
+            <li>✓ 4 Free Starter Blueprints + Standard 1x 2D PNG export</li>
+          </ul>
+        </div>
+        <a
+          href="/studio"
+          class="mt-8 block rounded-xl border border-white/12 bg-white/5 py-3 text-center text-sm font-semibold text-white transition hover:bg-white/10"
+        >
+          Launch Free Studio
+        </a>
+      </div>
+
+      <div class="relative flex flex-col justify-between rounded-2xl border border-sky-400/50 bg-[#111827] p-7 shadow-2xl">
+        <div class="absolute right-5 top-5 rounded-full bg-sky-400/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
+          BEST FOR ARCHITECTS
+        </div>
+        <div>
+          <div class="font-mono text-xs uppercase text-sky-400">XYZ Architect Pro</div>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span class="text-4xl font-extrabold text-white">$49</span>
+            <span class="font-mono text-xs text-slate-400">USD one-time • lifetime updates</span>
+          </div>
+          <p class="mt-2 text-sm text-slate-300">Instant tax invoice for corporate cards. Offline Ed25519 cryptographic unlock.</p>
+
+          <ul class="mt-6 space-y-3 text-sm text-slate-200">
+            <li>✓ <strong>1080p Animated Flow Video (.webm)</strong> &amp; Looping <strong>.gif</strong></li>
+            <li>✓ <strong>4K Watermark-Free 3D Isometric PNG &amp; Vector SVG</strong></li>
+            <li>✓ <strong>Native PowerPoint (.pptx)</strong> — Editable shapes + 3D slide</li>
+            <li>✓ <strong>Editable Draw.io (.drawio)</strong> &amp; <strong>Excalidraw (.excalidraw)</strong></li>
+            <li>✓ <strong>All 20 Production Reference Blueprints</strong> unlocked</li>
+            <li>✓ Dark, Executive Light &amp; Transparent slide backgrounds</li>
+          </ul>
+        </div>
+        <a
+          href={CHECKOUT_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="mt-8 block rounded-xl bg-sky-400 py-3 text-center text-sm font-bold text-slate-950 transition hover:bg-sky-300"
+        >
+          Buy Architect Pro ($49 One-Time) →
+        </a>
+      </div>
+    </div>
+
+    <!-- Offline License Activator -->
+    <div class="mt-10">
+      <LicenseActivatorCard client:load />
+    </div>
+  </main>
+</BaseLayout>

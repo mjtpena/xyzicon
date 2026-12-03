@@ -1,0 +1,154 @@
+---
+import fs from 'node:fs';
+import path from 'node:path';
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { IconDetailActions } from '../../../components/search/IconDetailActions';
+import { ICON_CATALOG, VENDOR_META, type IconEntry } from '../../../lib/catalog';
+
+export function getStaticPaths() {
+  return ICON_CATALOG.map((icon) => ({
+    params: { vendor: icon.vendor, slug: icon.slug },
+    props: { icon },
+  }));
+}
+
+interface Props {
+  icon: IconEntry;
+}
+
+const { icon } = Astro.props;
+const vendorMeta = VENDOR_META[icon.vendor];
+
+// Read optimized SVG from disk at static build time
+const svgDiskPath = path.join(process.cwd(), 'public', 'icons', icon.vendor, `${icon.slug}.svg`);
+let svgInline = '';
+try {
+  svgInline = fs.readFileSync(svgDiskPath, 'utf8');
+} catch {
+  svgInline = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#121620"/></svg>`;
+}
+
+const related = ICON_CATALOG.filter(
+  (other) => other.vendor === icon.vendor && other.id !== icon.id && other.category === icon.category
+).slice(0, 8);
+
+const fallbackRelated =
+  related.length >= 4
+    ? related
+    : ICON_CATALOG.filter((other) => other.vendor === icon.vendor && other.id !== icon.id).slice(0, 8);
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'ImageObject',
+    name: `${icon.name} Architecture Icon`,
+    contentUrl: `https://xyzicon.com${icon.svgUrl}`,
+    encodingFormat: 'image/svg+xml',
+    description: `Official-style optimized ${icon.name} SVG & PNG cloud architecture icon for ${vendorMeta.label} diagrams.`,
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://xyzicon.com/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: `${vendorMeta.short} Icons`,
+        item: `https://xyzicon.com/icons/${icon.vendor}`,
+      },
+      {
+        '@type': 'ListItem',
+        position: 3,
+        name: icon.name,
+        item: `https://xyzicon.com/icons/${icon.vendor}/${icon.slug}`,
+      },
+    ],
+  },
+];
+---
+
+<BaseLayout
+  title={`${icon.name} Icon (SVG, PNG, React & 3D Isometric) | xyzicon.com`}
+  description={`Copy optimized ${icon.name} SVG, 512px transparent PNG, React JSX, or open in XYZ Architecture Studio to build animated 3D isometric ${vendorMeta.short} diagrams.`}
+  canonicalPath={`/icons/${icon.vendor}/${icon.slug}`}
+  jsonLd={jsonLd}
+>
+  <main class="mx-auto max-w-5xl px-4 py-12 sm:px-6">
+    <nav class="mb-6 flex items-center gap-2 font-mono text-xs text-slate-400">
+      <a href="/" class="hover:text-white">Home</a>
+      <span>/</span>
+      <a href={`/icons/${icon.vendor}`} class="hover:text-white">{vendorMeta.short} Icons</a>
+      <span>/</span>
+      <span class="text-slate-200">{icon.slug}</span>
+    </nav>
+
+    <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <div class="mb-1.5 flex items-center gap-2 font-mono text-xs">
+          <span class="rounded bg-white/8 px-2 py-0.5 uppercase" style={`color: ${vendorMeta.color}`}>
+            {vendorMeta.short}
+          </span>
+          <span class="text-slate-500">{icon.category}</span>
+          <span class="text-slate-600">•</span>
+          <code class="text-slate-400">{icon.id}</code>
+        </div>
+        <h1 class="text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+          {icon.name} Icon
+        </h1>
+      </div>
+
+      <a
+        href={`/studio?add=${encodeURIComponent(icon.id)}`}
+        class="rounded-xl bg-sky-400 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-300"
+      >
+        Open in 3D XYZ Studio →
+      </a>
+    </div>
+
+    <!-- Live Interactive Size & 2D/3D Isometric Plinth Previewer -->
+    <IconDetailActions client:load icon={icon} svgInline={svgInline} />
+
+    <!-- Contextual Conversion Banner -->
+    <div class="mt-8 flex flex-col items-start justify-between gap-4 rounded-2xl border border-sky-400/25 bg-sky-500/[0.06] p-6 sm:flex-row sm:items-center">
+      <div>
+        <div class="font-mono text-[11px] font-semibold uppercase text-sky-400">
+          XYZ ARCHITECTURE STUDIO
+        </div>
+        <h2 class="mt-1 text-lg font-bold text-white">
+          Building an architecture deck with {icon.name}?
+        </h2>
+        <p class="mt-1 text-sm text-slate-300">
+          Generate an animated 3D isometric slide with {icon.name} preloaded in 15 seconds — export to .pptx, .webm, .drawio, or .excalidraw.
+        </p>
+      </div>
+      <a
+        href={`/studio?add=${encodeURIComponent(icon.id)}`}
+        class="shrink-0 rounded-xl bg-sky-400 px-5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-300"
+      >
+        Launch Starter Diagram →
+      </a>
+    </div>
+
+    <!-- Related Icons -->
+    <section class="mt-12">
+      <h2 class="mb-4 font-mono text-xs font-bold uppercase tracking-wider text-slate-400">
+        Related {vendorMeta.short} Architecture Icons
+      </h2>
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {fallbackRelated.map((rel) => (
+          <a
+            href={`/icons/${rel.vendor}/${rel.slug}`}
+            class="flex items-center gap-3 rounded-xl border border-white/8 bg-[#121620] p-3 transition hover:border-sky-400/40"
+          >
+            <img src={rel.svgUrl} alt={rel.name} loading="lazy" className="h-9 w-9 shrink-0 object-contain" />
+            <div class="min-w-0">
+              <div class="truncate text-xs font-semibold text-slate-200">{rel.name}</div>
+              <div class="truncate font-mono text-[10px] text-slate-500">{rel.category}</div>
+            </div>
+          </a>
+        ))}
+      </div>
+    </section>
+  </main>
+</BaseLayout>

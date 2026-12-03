@@ -364,3 +364,17 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# XYZ Architecture Studio monorepo rules
+!packages/
+!packages/xyzicon-mcp/
+!packages/xyzicon-mcp/**
+**/node_modules/
+packages/xyzicon-mcp/node_modules/
+apps/web/node_modules/
+apps/web/.astro/
+apps/web/dist/
+apps/web/public/icons/
+packages/xyzicon-mcp/dist/
+.env
+.env.*

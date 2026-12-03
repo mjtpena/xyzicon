@@ -1,0 +1,69 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { BLUEPRINTS } from '../../data/blueprints';
+
+const categories = Array.from(new Set(BLUEPRINTS.map((b) => b.category)));
+---
+
+<BaseLayout
+  title="20 Cloud & AI Reference Architecture Blueprints | XYZ Architecture Studio"
+  description="Interactive 2D and 3D isometric reference architectures for Enterprise RAG, AWS Serverless, MCP Gateways, Medallion Lakehouses, Zero-Trust Landing Zones, and Kubernetes GitOps."
+  canonicalPath="/blueprints"
+>
+  <main class="mx-auto max-w-7xl px-4 py-14 sm:px-6">
+    <div class="mb-10 max-w-3xl">
+      <div class="font-mono text-xs font-semibold uppercase tracking-wider text-sky-400">
+        Executive Reference Vault
+      </div>
+      <h1 class="mt-1 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+        20 Production Cloud & AI Architecture Blueprints
+      </h1>
+      <p class="mt-2 text-sm text-slate-400 sm:text-base">
+        Every blueprint is interactive right in your browser. Clone any pattern into XYZ Studio to customize services, toggle 3D isometric mode, and export animated slides.
+      </p>
+    </div>
+
+    {categories.map((cat) => (
+      <section class="mb-12">
+        <h2 class="mb-4 border-b border-white/8 pb-2 font-mono text-xs font-bold uppercase tracking-wider text-slate-300">
+          {cat}
+        </h2>
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {BLUEPRINTS.filter((b) => b.category === cat).map((bp) => (
+            <a
+              href={`/blueprints/${bp.slug}`}
+              class="group flex flex-col justify-between rounded-2xl border border-white/8 bg-[#121620] p-5 transition hover:border-sky-400/45"
+            >
+              <div>
+                <div class="mb-3 flex items-center justify-between">
+                  <div class="flex flex-wrap gap-1">
+                    {bp.vendors.map((v) => (
+                      <span class="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
+                        {v}
+                      </span>
+                    ))}
+                  </div>
+                  <span
+                    class={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                      bp.tier === 'free'
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-sky-500/15 text-sky-300'
+                    }`}
+                  >
+                    {bp.tier === 'free' ? 'Free Starter' : 'Pro Vault'}
+                  </span>
+                </div>
+                <h3 class="text-base font-bold text-white group-hover:text-sky-300">{bp.title}</h3>
+                <p class="mt-1.5 text-xs leading-relaxed text-slate-400">{bp.summary}</p>
+              </div>
+              <div class="mt-4 flex items-center justify-between border-t border-white/8 pt-3 font-mono text-[11px] text-slate-400">
+                <span>{bp.graph.nodes.length} nodes • {bp.graph.edges.length} flows</span>
+                <span class="text-sky-400">Inspect 3D →</span>
+              </div>
+            </a>
+          ))}
+        </div>
+      </section>
+    ))}
+  </main>
+</BaseLayout>

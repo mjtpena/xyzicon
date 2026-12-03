@@ -1,0 +1,198 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { HeroMiniStudio } from '../components/studio/HeroMiniStudio';
+import { IconExplorer } from '../components/search/IconExplorer';
+import { BLUEPRINTS } from '../data/blueprints';
+import { ICON_CATALOG, getVendorCounts, VENDOR_META } from '../lib/catalog';
+
+const counts = getVendorCounts();
+const totalIcons = ICON_CATALOG.length;
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'XYZ Architecture Studio',
+  url: 'https://xyzicon.com',
+  applicationCategory: 'DeveloperApplication',
+  operatingSystem: 'Web Browser',
+  offers: {
+    '@type': 'Offer',
+    price: '49.00',
+    priceCurrency: 'USD',
+  },
+  description:
+    'Cloud & AI icon directory, 2D to 3D isometric architecture diagram studio, animated slide exporter (.webm, .gif, .pptx, .drawio, .excalidraw), and MCP server.',
+};
+---
+
+<BaseLayout
+  title="XYZ Architecture Studio — 3D Isometric Cloud Diagrams & Official Icon Directory"
+  description={`Search ${totalIcons.toLocaleString()}+ official AWS, Azure, GCP, Kubernetes & AI icons. Turn Terraform, Bicep, or MCP prompts into animated 3D isometric slides in 30 seconds.`}
+  canonicalPath="/"
+  jsonLd={jsonLd}
+>
+  <!-- HERO SECTION -->
+  <section class="xyz-grid-bg relative border-b border-white/8 pb-16 pt-12 sm:pt-16">
+    <div class="mx-auto max-w-7xl px-4 sm:px-6">
+      <div class="mx-auto max-w-3xl text-center">
+        <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-sky-400/25 bg-sky-500/10 px-3 py-1 font-mono text-xs text-sky-300">
+          <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+          {totalIcons.toLocaleString()} CLOUD & AI ICONS • 100% CLIENT-SIDE • OPEN-SOURCE MCP
+        </div>
+        <h1 class="text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl">
+          Cloud Specs to <span class="text-sky-400">3D Animated Slides</span> in 30 Seconds.
+        </h1>
+        <p class="mt-4 text-base text-slate-400 sm:text-lg">
+          Search official AWS, Azure, GCP, Kubernetes & AI icons with 1-click copy. Toggle 2D Flat ↔ 3D Isometric with live data pulses and export directly to <span class="font-mono text-slate-200">.pptx</span>, <span class="font-mono text-slate-200">.webm</span>, <span class="font-mono text-slate-200">.drawio</span>, and <span class="font-mono text-slate-200">.excalidraw</span>.
+        </p>
+
+        <div class="mt-7 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href="/studio"
+            class="rounded-xl bg-sky-400 px-6 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-300"
+          >
+            Open XYZ Studio Free →
+          </a>
+          <a
+            href="/blueprints"
+            class="rounded-xl border border-white/12 bg-[#121620] px-6 py-3 text-sm font-semibold text-white transition hover:border-white/25"
+          >
+            Browse 20 Blueprints
+          </a>
+          <a
+            href="/pricing"
+            class="rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-5 py-3 font-mono text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+          >
+            Pro License — $49 One-Time
+          </a>
+        </div>
+      </div>
+
+      <!-- Interactive Hero Mini-Studio (Flat -> 3D Animated Isometric on load) -->
+      <div class="mt-10">
+        <HeroMiniStudio client:load />
+      </div>
+    </div>
+  </section>
+
+  <!-- VENDOR HUBS STRIP -->
+  <section class="border-b border-white/8 bg-[#0C0F16] py-8">
+    <div class="mx-auto grid max-w-7xl grid-cols-2 gap-3 px-4 sm:grid-cols-4 lg:grid-cols-7 sm:px-6">
+      {(Object.entries(VENDOR_META) as Array<[keyof typeof VENDOR_META, (typeof VENDOR_META)[keyof typeof VENDOR_META]]>).map(([id, meta]) => (
+        <a
+          href={`/icons/${id}`}
+          class="flex flex-col rounded-xl border border-white/8 bg-[#121620] p-3.5 transition hover:border-sky-400/40"
+        >
+          <span class="font-mono text-xs font-bold" style={`color: ${meta.color}`}>
+            {meta.short}
+          </span>
+          <span class="mt-1 text-lg font-bold text-white">{counts[id]}</span>
+          <span class="font-mono text-[10px] text-slate-500">SVGs + 3D Plinth</span>
+        </a>
+      ))}
+    </div>
+  </section>
+
+  <!-- INSTANT ICON DIRECTORY -->
+  <section id="icons" class="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+    <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <div class="font-mono text-xs font-semibold uppercase tracking-wider text-sky-400">
+          Zero-Signup Icon Directory
+        </div>
+        <h2 class="mt-1 text-2xl font-bold text-white sm:text-3xl">
+          Instant Search & 1-Click Copy
+        </h2>
+        <p class="mt-1 text-sm text-slate-400">
+          Copy optimized SVG, 512px transparent PNG, React JSX, or Excalidraw JSON — or send straight to 3D Studio.
+        </p>
+      </div>
+    </div>
+
+    <IconExplorer client:load limit={48} compact />
+  </section>
+
+  <!-- MCP SERVER SECTION (VIRAL DEVELOPER TROJAN HORSE) -->
+  <section id="mcp" class="border-y border-white/8 bg-[#0C0F16] py-16">
+    <div class="mx-auto grid max-w-7xl items-center gap-10 px-4 lg:grid-cols-2 sm:px-6">
+      <div>
+        <div class="mb-2 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-3 py-1 font-mono text-xs text-emerald-300">
+          OPEN-SOURCE MCP SERVER • @xyzicon/mcp
+        </div>
+        <h2 class="text-2xl font-bold text-white sm:text-3xl">
+          Generate 3D Architecture Slides Directly from Claude Code, Cursor & Antigravity
+        </h2>
+        <p class="mt-3 text-sm leading-relaxed text-slate-400">
+          Connect <code class="text-sky-300">@xyzicon/mcp</code> to your AI coding agent. Ask it to diagram your Terraform stack or microservices — it resolves official cloud icons and returns a zero-backend <code class="text-slate-200">xyzicon.com/studio#d=...</code> link that opens instantly in 3D isometric mode.
+        </p>
+        <ul class="mt-5 space-y-2 text-xs text-slate-300">
+          <li class="font-mono">• <span class="text-sky-300">search_cloud_icons</span> — Fuzzy alias resolver across {totalIcons.toLocaleString()}+ services</li>
+          <li class="font-mono">• <span class="text-sky-300">generate_architecture_diagram</span> — Returns live compressed Studio URL + XYZ DSL</li>
+          <li class="font-mono">• <span class="text-sky-300">list_reference_blueprints</span> — Feeds 20 production patterns to your AI agent</li>
+        </ul>
+      </div>
+
+      <div class="overflow-hidden rounded-2xl border border-white/12 bg-[#090B10] shadow-2xl">
+        <div class="flex items-center justify-between border-b border-white/8 bg-[#121620] px-4 py-2.5 font-mono text-xs text-slate-400">
+          <span>mcpServers.json (Claude Desktop / Cursor / Antigravity)</span>
+          <span class="text-emerald-400">stdio</span>
+        </div>
+        <pre class="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-sky-100"><code>{`{
+  "mcpServers": {
+    "xyzicon": {
+      "command": "npx",
+      "args": ["-y", "@xyzicon/mcp"]
+    }
+  }
+}`}</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURED BLUEPRINTS -->
+  <section class="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+    <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <div class="font-mono text-xs font-semibold uppercase tracking-wider text-sky-400">
+          Executive Reference Vault
+        </div>
+        <h2 class="mt-1 text-2xl font-bold text-white sm:text-3xl">
+          20 Production Cloud & AI Architecture Blueprints
+        </h2>
+      </div>
+      <a href="/blueprints" class="font-mono text-xs font-semibold text-sky-400 hover:underline">
+        View all 20 blueprints →
+      </a>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {BLUEPRINTS.slice(0, 8).map((bp) => (
+        <a
+          href={`/blueprints/${bp.slug}`}
+          class="group flex flex-col justify-between rounded-2xl border border-white/8 bg-[#121620] p-5 transition hover:border-sky-400/45"
+        >
+          <div>
+            <div class="mb-3 flex items-center justify-between">
+              <span class="font-mono text-[10px] uppercase text-slate-400">{bp.category}</span>
+              <span
+                class={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                  bp.tier === 'free'
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-sky-500/15 text-sky-300'
+                }`}
+              >
+                {bp.tier}
+              </span>
+            </div>
+            <h3 class="text-sm font-bold text-white group-hover:text-sky-300">{bp.title}</h3>
+            <p class="mt-1.5 line-clamp-2 text-xs text-slate-400">{bp.subtitle}</p>
+          </div>
+          <div class="mt-4 flex items-center justify-between border-t border-white/8 pt-3 font-mono text-[11px] text-slate-400">
+            <span>{bp.graph.nodes.length} services</span>
+            <span class="text-sky-400">Preview 3D →</span>
+          </div>
+        </a>
+      ))}
+    </div>
+  </section>
+</BaseLayout>

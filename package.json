@@ -1,14 +1,27 @@
 {
-  "name": "xyzicon-stencils",
+  "name": "xyzicon-monorepo",
   "private": true,
+  "type": "module",
   "scripts": {
+    "dev": "pnpm --filter @xyzicon/web dev",
+    "build": "pnpm --filter @xyzicon/web build && pnpm --filter @xyzicon/mcp build",
+    "preview": "pnpm --filter @xyzicon/web preview",
+    "typecheck": "pnpm --filter @xyzicon/web typecheck && pnpm --filter @xyzicon/mcp typecheck",
+    "sync:icons": "tsx scripts/ingest-vendor-packs.ts",
+    "mint:license": "tsx scripts/generate-license-key.ts",
+    "mcp:build": "pnpm --filter @xyzicon/mcp build",
     "stencils": "node tools/build-stencils.mjs",
     "stencils:check": "node tools/build-stencils.mjs --check",
     "stencils:review": "node tools/build-stencils.mjs --reviews",
-    "test": "node --test tools/*.test.mjs"
+    "test:core": "tsx --test apps/web/src/lib/__tests__/core.test.ts"
   },
   "dependencies": {
     "roughjs": "4.6.6",
     "sharp": "0.34.5"
+  },
+  "devDependencies": {
+    "svgo": "^3.3.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
   }
 }

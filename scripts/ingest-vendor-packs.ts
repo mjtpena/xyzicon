@@ -1,0 +1,448 @@
+#!/usr/bin/env tsx
+/**
+ * XYZICON Vendor Icon Ingestion & Normalization Pipeline
+ *
+ * Ingests official vendor SVG packs from `wwwroot/icons/` (legacy xyzicon.com repo)
+ * AND merges curated Kubernetes, AI/Agentic, and Generic primitives from `scripts/seed-icons.ts`.
+ *
+ * Outputs:
+ *   - apps/web/public/icons/<vendor>/<slug>.svg   (optimized standalone SVGs)
+ *   - apps/web/src/data/icons/catalog.json        (lightweight searchable index)
+ *   - apps/web/src/data/icons/core-svgs.json      (inlined SVGs for instant 0ms Studio & Blueprints)
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { optimize } from 'svgo';
+import { SEED_ICONS, type VendorId } from './seed-icons.ts';
+
+export interface CatalogIconEntry {
+  id: string;
+  vendor: VendorId;
+  slug: string;
+  name: string;
+  category: string;
+  aliases: string[];
+  tags: string[];
+  dominantColor: string;
+  svgUrl: string;
+  core?: boolean;
+}
+
+const ROOT = process.cwd();
+const LEGACY_ROOT = path.join(ROOT, 'wwwroot', 'icons');
+const PUBLIC_ICONS_DIR = path.join(ROOT, 'apps', 'web', 'public', 'icons');
+const DATA_ICONS_DIR = path.join(ROOT, 'apps', 'web', 'src', 'data', 'icons');
+
+const WELL_KNOWN_ALIASES: Record<string, string[]> = {
+  // AWS
+  'aws/simple-storage-service': ['s3', 'aws-s3', 'bucket', 'object-storage', 'aws_s3_bucket'],
+  'aws/lambda': ['aws-lambda', 'serverless', 'function', 'aws_lambda_function'],
+  'aws/api-gateway': ['apigw', 'aws-apigw', 'rest-api', 'aws_api_gateway_rest_api'],
+  'aws/dynamodb': ['ddb', 'nosql', 'aws_dynamodb_table'],
+  'aws/eventbridge': ['event-bus', 'aws_cloudwatch_event_bus'],
+  'aws/ec2': ['vm', 'compute', 'instance', 'aws_instance'],
+  'aws/rds': ['postgres-aws', 'mysql-aws', 'aws_db_instance'],
+  'aws/cloudfront': ['cdn-aws', 'aws_cloudfront_distribution'],
+  'aws/route-53': ['route53', 'dns-aws', 'aws_route53_zone'],
+  'aws/sqs': ['queue-aws', 'aws_sqs_queue'],
+  'aws/sns': ['pubsub-aws', 'aws_sns_topic'],
+  'aws/ecs': ['fargate', 'containers-aws', 'aws_ecs_service'],
+  'aws/eks': ['k8s-aws', 'kubernetes-aws', 'aws_eks_cluster'],
+  'aws/bedrock': ['aws-ai', 'foundation-models', 'aws_bedrock'],
+  'aws/sagemaker': ['ml-aws', 'aws_sagemaker'],
+  'aws/waf': ['aws-waf', 'firewall-aws'],
+  'aws/kinesis-data-streams': ['kinesis', 'streaming-aws'],
+  'aws/direct-connect': ['dx', 'hybrid-aws'],
+  'aws/iot-core': ['iot-aws', 'mqtt-aws'],
+  'aws/vpc': ['network-aws', 'aws_vpc'],
+  'aws/cognito': ['auth-aws', 'aws_cognito_user_pool'],
+  'aws/step-functions': ['sfn', 'workflow-aws'],
+  'aws/secrets-manager': ['secrets-aws', 'kms'],
+  // Azure
+  'azure/azure-cosmos-db': ['cosmosdb', 'cosmos', 'nosql-azure', 'Microsoft.DocumentDB/databaseAccounts'],
+  'azure/api-management-services': ['apim', 'api-management', 'Microsoft.ApiManagement/service'],
+  'azure/azure-openai': ['aoai', 'openai-azure', 'gpt-azure'],
+  'azure/cognitive-search': ['ai-search', 'azure-ai-search', 'search-azure'],
+  'azure/function-apps': ['azure-functions', 'functions', 'serverless-azure'],
+  'azure/kubernetes-services': ['aks', 'azure-aks', 'k8s-azure'],
+  'azure/front-door-and-cdn-profiles': ['front-door', 'frontdoor', 'cdn-azure'],
+  'azure/storage-accounts': ['blob-storage', 'adls', 'storage-azure', 'Microsoft.Storage/storageAccounts'],
+  'azure/virtual-networks': ['vnet', 'azure-vnet', 'Microsoft.Network/virtualNetworks'],
+  'azure/key-vaults': ['keyvault', 'kv', 'secrets-azure'],
+  'azure/event-hubs': ['eventhub', 'streaming-azure'],
+  'azure/service-bus': ['servicebus', 'queue-azure'],
+  'azure/container-apps': ['aca', 'container-apps'],
+  'azure/sql-database': ['azure-sql', 'sql-azure'],
+  'azure/expressroute-circuits': ['expressroute', 'hybrid-azure'],
+  'azure/firewalls': ['azure-firewall', 'firewall-azure'],
+  'azure/iot-hub': ['iothub', 'iot-azure'],
+  'azure/digital-twins': ['digital-twin', 'twins-azure'],
+  'azure/monitor': ['azure-monitor', 'observability-azure'],
+  'azure/app-services': ['webapp', 'app-service'],
+  // GCP
+  'gcp/bigquery': ['bq', 'warehouse-gcp', 'google_bigquery_dataset'],
+  'gcp/cloud-run': ['cloudrun', 'serverless-gcp', 'google_cloud_run_service'],
+  'gcp/google-kubernetes-engine': ['gke', 'k8s-gcp', 'google_container_cluster'],
+  'gcp/pubsub': ['pub-sub', 'gcp-pubsub', 'google_pubsub_topic'],
+  'gcp/dataflow': ['beam', 'streaming-gcp', 'google_dataflow_job'],
+  'gcp/vertex-ai': ['vertex', 'ai-gcp', 'gemini-gcp'],
+  'gcp/cloud-storage': ['gcs', 'bucket-gcp', 'google_storage_bucket'],
+  'gcp/cloud-sql': ['sql-gcp', 'postgres-gcp'],
+  'gcp/cloud-spanner': ['spanner', 'global-db-gcp'],
+  'gcp/cloud-armor': ['waf-gcp', 'armor'],
+  'gcp/cloud-cdn': ['cdn-gcp'],
+  'gcp/apigee-api-management': ['apigee', 'api-gateway-gcp'],
+  // Entra
+  'entra/microsoft-entra-id': ['entra-id', 'azure-ad', 'aad', 'sso', 'idp'],
+};
+
+const CORE_SLUGS = new Set([
+  // AWS
+  'aws/simple-storage-service', 'aws/lambda', 'aws/api-gateway', 'aws/dynamodb',
+  'aws/eventbridge', 'aws/ec2', 'aws/rds', 'aws/cloudfront', 'aws/route-53',
+  'aws/sqs', 'aws/sns', 'aws/ecs', 'aws/eks', 'aws/bedrock', 'aws/sagemaker',
+  'aws/waf', 'aws/kinesis-data-streams', 'aws/direct-connect', 'aws/iot-core',
+  'aws/vpc', 'aws/cognito', 'aws/step-functions', 'aws/secrets-manager',
+  'aws/elastic-load-balancing', 'aws/cloudwatch', 'aws/elasticache', 'aws/aurora',
+  // Azure
+  'azure/azure-cosmos-db', 'azure/api-management-services', 'azure/azure-openai',
+  'azure/cognitive-search', 'azure/function-apps', 'azure/kubernetes-services',
+  'azure/front-door-and-cdn-profiles', 'azure/storage-accounts', 'azure/virtual-networks',
+  'azure/key-vaults', 'azure/event-hubs', 'azure/service-bus', 'azure/container-apps',
+  'azure/sql-database', 'azure/expressroute-circuits', 'azure/firewalls', 'azure/iot-hub',
+  'azure/digital-twins', 'azure/monitor', 'azure/app-services', 'azure/application-gateways',
+  'azure/azure-databricks', 'azure/azure-synapse-analytics', 'azure/private-link',
+  'azure/bastions', 'azure/redis-caches',
+  // GCP
+  'gcp/bigquery', 'gcp/cloud-run', 'gcp/google-kubernetes-engine', 'gcp/pubsub',
+  'gcp/dataflow', 'gcp/vertex-ai', 'gcp/cloud-storage', 'gcp/cloud-sql',
+  'gcp/cloud-spanner', 'gcp/cloud-armor', 'gcp/cloud-cdn', 'gcp/apigee-api-management',
+  'gcp/cloud-functions', 'gcp/cloud-load-balancing', 'gcp/cloud-monitoring',
+  // Entra
+  'entra/microsoft-entra-id', 'entra/microsoft-entra-id-governance',
+  'entra/microsoft-entra-private-access', 'entra/microsoft-entra-verified-id',
+]);
+
+function slugify(input: string): string {
+  return input
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-{2,}/g, '-');
+}
+
+function titleCase(slug: string): string {
+  const UPPER = new Set(['aws', 'ec2', 'ecs', 'eks', 'rds', 'sqs', 'sns', 'vpc', 'waf', 'cdn', 'dns', 'iot', 'kms', 'iam', 's3', 'api', 'sql', 'ai', 'ml', 'db', 'vm', 'ad', 'id', 'ip', 'ddos', 'gcp', 'gke', 'aks', 'cli', 'sdk', 'mcp', 'llm', 'rag', 'gpu', 'pii', 'hpa', 'pvc', 'sso']);
+  return slug
+    .split('-')
+    .filter(Boolean)
+    .map((w) => (UPPER.has(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
+    .join(' ');
+}
+
+function extractDominantColor(svg: string, fallback: string): string {
+  const matches = svg.match(/#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g) ?? [];
+  for (const hex of matches) {
+    const low = hex.toLowerCase();
+    if (low === '#fff' || low === '#ffffff' || low === '#000' || low === '#000000' || low === '#f2f2f2') continue;
+    return hex;
+  }
+  return fallback;
+}
+
+function optimizeSvg(rawSvg: string, uniqueId: string): string {
+  const hash = crypto.createHash('md5').update(uniqueId).digest('hex').slice(0, 6);
+  const cleaned = rawSvg
+    .replace(/<\?xml[\s\S]*?\?>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .trim();
+  if (cleaned.length > 45000) {
+    // Fast-path for huge vendor SVGs to avoid SVGO backtracking stalls
+    return /viewBox=/i.test(cleaned) ? cleaned : cleaned.replace(/<svg\b/, '<svg viewBox="0 0 64 64"');
+  }
+  try {
+    const result = optimize(cleaned, {
+      multipass: false,
+      plugins: [
+        {
+          name: 'preset-default',
+          params: {
+            overrides: {
+              removeViewBox: false,
+            },
+          },
+        },
+        {
+          name: 'prefixIds',
+          params: {
+            prefix: `x${hash}_`,
+            delim: '',
+          },
+        },
+        'removeScriptElement',
+        'removeDimensions',
+      ],
+    });
+    let svg = result.data.trim();
+    if (!/viewBox=/i.test(svg)) {
+      svg = svg.replace(/<svg\b/, '<svg viewBox="0 0 64 64"');
+    }
+    return svg;
+  } catch {
+    return cleaned;
+  }
+}
+
+function walkSvgs(dir: string): string[] {
+  const results: string[] = [];
+  if (!fs.existsSync(dir)) return results;
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === '__MACOSX') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkSvgs(full));
+    } else if (entry.name.toLowerCase().endsWith('.svg')) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function collectLegacyIcons(): Array<{
+  vendor: VendorId;
+  slug: string;
+  name: string;
+  category: string;
+  rawPath: string;
+  priority: number;
+  fallbackColor: string;
+}> {
+  const picked = new Map<string, {
+    vendor: VendorId;
+    slug: string;
+    name: string;
+    category: string;
+    rawPath: string;
+    priority: number;
+    fallbackColor: string;
+  }>();
+
+  const register = (item: {
+    vendor: VendorId;
+    slug: string;
+    name: string;
+    category: string;
+    rawPath: string;
+    priority: number;
+    fallbackColor: string;
+  }) => {
+    const key = `${item.vendor}/${item.slug}`;
+    const existing = picked.get(key);
+    if (!existing || item.priority > existing.priority) {
+      picked.set(key, item);
+    }
+  };
+
+  // 1. AWS — prefer Architecture-Service-Icons _64.svg, strip Arch_ / Amazon- / AWS-
+  const awsDir = path.join(LEGACY_ROOT, 'aws');
+  for (const file of walkSvgs(awsDir)) {
+    const rel = path.relative(awsDir, file).replace(/\\/g, '/');
+    const base = path.basename(file, '.svg');
+    if (/_Dark$|_Light$/i.test(base)) continue;
+    if (rel.includes('Architecture-Group-Icons') && !base.includes('VPC') && !base.includes('AWS-Cloud')) continue;
+    let priority = 1;
+    if (base.endsWith('_64')) priority = 10;
+    else if (base.endsWith('_48')) priority = 8;
+    else if (base.endsWith('_32')) priority = 5;
+    else if (base.endsWith('_16')) continue; // skip 16px tiny duplicates
+    if (rel.includes('Architecture-Service-Icons')) priority += 5;
+
+    let clean = base
+      .replace(/^(Arch|Res|Category)_/i, '')
+      .replace(/_(64|48|32|16)$/i, '')
+      .replace(/^(Amazon|AWS)-/i, '');
+    const slug = slugify(clean);
+    if (!slug || slug.length < 2) continue;
+
+    const parts = rel.split('/');
+    const rawCat = parts.length > 2 ? parts[1].replace(/^Arch_/, '').replace(/-/g, ' ') : 'Cloud Services';
+    register({
+      vendor: 'aws',
+      slug,
+      name: `AWS ${titleCase(slug)}`,
+      category: titleCase(slugify(rawCat)),
+      rawPath: file,
+      priority,
+      fallbackColor: '#FF9900',
+    });
+  }
+
+  // 2. Azure — strip leading numeric prefix & `-icon-service-`
+  const azureDir = path.join(LEGACY_ROOT, 'azure');
+  for (const file of walkSvgs(azureDir)) {
+    const rel = path.relative(azureDir, file).replace(/\\/g, '/');
+    const base = path.basename(file, '.svg');
+    const clean = base.replace(/^\d+-icon-service-/i, '');
+    const slug = slugify(clean);
+    if (!slug || slug.length < 2) continue;
+    const parts = rel.split('/');
+    const rawCat = parts.length >= 2 ? parts[parts.length - 2] : 'Azure Services';
+    register({
+      vendor: 'azure',
+      slug,
+      name: titleCase(slug).startsWith('Azure ') ? titleCase(slug) : `Azure ${titleCase(slug)}`,
+      category: titleCase(slugify(rawCat.replace(/\+/g, ' and '))),
+      rawPath: file,
+      priority: 10,
+      fallbackColor: '#0078D4',
+    });
+  }
+
+  // 3. GCP — prefer color SVGs, strip -512-color
+  const gcpDir = path.join(LEGACY_ROOT, 'gcp');
+  for (const file of walkSvgs(gcpDir)) {
+    const rel = path.relative(gcpDir, file).replace(/\\/g, '/');
+    const base = path.basename(file, '.svg');
+    if (/-mono$/i.test(base) || /black/i.test(base)) continue;
+    const priority = /-color$/i.test(base) ? 10 : 6;
+    const clean = base.replace(/-(512|256|128|64|48|32)-(color|mono)$/i, '').replace(/-(512|256|color)$/i, '');
+    const slug = slugify(clean);
+    if (!slug || slug.length < 2) continue;
+    const parts = rel.split('/');
+    const rawCat = parts.length >= 2 ? parts[parts.length - 2] : 'Google Cloud';
+    register({
+      vendor: 'gcp',
+      slug,
+      name: `GCP ${titleCase(slug)}`,
+      category: rawCat === 'SVG' ? (parts[parts.length - 3] ?? 'Google Cloud') : titleCase(slugify(rawCat)),
+      rawPath: file,
+      priority,
+      fallbackColor: '#4285F4',
+    });
+  }
+
+  // 4. Entra — prefer color icons
+  const entraDir = path.join(LEGACY_ROOT, 'entra');
+  for (const file of walkSvgs(entraDir)) {
+    const rel = path.relative(entraDir, file).replace(/\\/g, '/');
+    const base = path.basename(file, '.svg');
+    const isColor = /color/i.test(rel) || /color/i.test(base);
+    const clean = base
+      .replace(/\s+(BW|color)\s+icon/gi, '')
+      .replace(/\s+filled/gi, '')
+      .replace(/\s*\(product family\)/gi, '');
+    const slug = slugify(clean);
+    if (!slug || slug.length < 2) continue;
+    register({
+      vendor: 'entra',
+      slug,
+      name: titleCase(slug),
+      category: 'Identity & Access',
+      rawPath: file,
+      priority: isColor ? 10 : 2,
+      fallbackColor: '#0078D4',
+    });
+  }
+
+  return Array.from(picked.values());
+}
+
+function main() {
+  fs.mkdirSync(PUBLIC_ICONS_DIR, { recursive: true });
+  fs.mkdirSync(DATA_ICONS_DIR, { recursive: true });
+
+  const catalog: CatalogIconEntry[] = [];
+  const coreSvgs: Record<string, string> = {};
+  const seenIds = new Set<string>();
+
+  // 1. Write curated seed icons (k8s, ai, generic) — always included in coreSvgs
+  for (const seed of SEED_ICONS) {
+    const id = `${seed.vendor}/${seed.slug}`;
+    seenIds.add(id);
+    const optimized = optimizeSvg(seed.svgInline, id);
+    const vendorDir = path.join(PUBLIC_ICONS_DIR, seed.vendor);
+    fs.mkdirSync(vendorDir, { recursive: true });
+    fs.writeFileSync(path.join(vendorDir, `${seed.slug}.svg`), optimized, 'utf8');
+
+    coreSvgs[id] = optimized;
+    catalog.push({
+      id,
+      vendor: seed.vendor,
+      slug: seed.slug,
+      name: seed.name,
+      category: seed.category,
+      aliases: seed.aliases,
+      tags: seed.tags,
+      dominantColor: seed.dominantColor,
+      svgUrl: `/icons/${seed.vendor}/${seed.slug}.svg`,
+      core: true,
+    });
+  }
+
+  // 2. Ingest deduplicated legacy official vendor icons (aws, azure, gcp, entra)
+  const legacyItems = collectLegacyIcons();
+  let migratedCount = 0;
+
+  for (const item of legacyItems) {
+    const id = `${item.vendor}/${item.slug}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const rawSvg = fs.readFileSync(item.rawPath, 'utf8');
+    const optimized = optimizeSvg(rawSvg, id);
+    const vendorDir = path.join(PUBLIC_ICONS_DIR, item.vendor);
+    fs.mkdirSync(vendorDir, { recursive: true });
+    fs.writeFileSync(path.join(vendorDir, `${item.slug}.svg`), optimized, 'utf8');
+
+    const extraAliases = WELL_KNOWN_ALIASES[id] ?? [];
+    const slugTokens = item.slug.split('-').filter((t) => t.length > 1);
+    const isCore = CORE_SLUGS.has(id);
+
+    if (isCore || item.vendor === 'entra') {
+      coreSvgs[id] = optimized;
+    }
+
+    catalog.push({
+      id,
+      vendor: item.vendor,
+      slug: item.slug,
+      name: item.name,
+      category: item.category,
+      aliases: Array.from(new Set([item.slug, ...extraAliases])),
+      tags: Array.from(new Set([item.vendor, ...slugTokens, ...item.category.toLowerCase().split(/\s+/)])),
+      dominantColor: extractDominantColor(optimized, item.fallbackColor),
+      svgUrl: `/icons/${item.vendor}/${item.slug}.svg`,
+      ...(isCore ? { core: true } : {}),
+    });
+    migratedCount++;
+  }
+
+  // Sort catalog: core icons first, then alphabetically by vendor/name
+  catalog.sort((a, b) => {
+    if (a.core && !b.core) return -1;
+    if (!a.core && b.core) return 1;
+    return a.id.localeCompare(b.id);
+  });
+
+  fs.writeFileSync(path.join(DATA_ICONS_DIR, 'catalog.json'), JSON.stringify(catalog, null, 2), 'utf8');
+  fs.writeFileSync(path.join(DATA_ICONS_DIR, 'core-svgs.json'), JSON.stringify(coreSvgs), 'utf8');
+  const mcpDataDir = path.join(ROOT, 'packages', 'xyzicon-mcp', 'src', 'data');
+  fs.mkdirSync(mcpDataDir, { recursive: true });
+  fs.writeFileSync(path.join(mcpDataDir, 'catalog.json'), JSON.stringify(catalog, null, 2), 'utf8');
+
+  // Summary by vendor
+  const counts: Record<string, number> = {};
+  for (const entry of catalog) {
+    counts[entry.vendor] = (counts[entry.vendor] ?? 0) + 1;
+  }
+  console.log(`Synced ${catalog.length} total normalized icons (${SEED_ICONS.length} seed + ${migratedCount} migrated legacy).`);
+  console.log(`Core inlined SVGs: ${Object.keys(coreSvgs).length}`);
+  console.log('By vendor:', counts);
+}
+
+main();

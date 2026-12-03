@@ -1,0 +1,29 @@
+{
+  "name": "@xyzicon/mcp",
+  "version": "1.0.0",
+  "description": "Model Context Protocol server for XYZ Architecture Studio (xyzicon.com) — search cloud & AI icons, generate 2D/3D isometric architecture diagrams, and load reference blueprints.",
+  "type": "module",
+  "bin": {
+    "xyzicon-mcp": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.10.2",
+    "lz-string": "^1.5.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/lz-string": "^1.5.0",
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.3"
+  }
+}

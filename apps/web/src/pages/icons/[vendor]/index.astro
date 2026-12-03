@@ -1,0 +1,54 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { IconExplorer } from '../../../components/search/IconExplorer';
+import { ICON_CATALOG, VENDOR_META, type VendorId } from '../../../lib/catalog';
+
+export function getStaticPaths() {
+  return (Object.keys(VENDOR_META) as VendorId[]).map((vendor) => ({
+    params: { vendor },
+    props: { vendor },
+  }));
+}
+
+interface Props {
+  vendor: VendorId;
+}
+
+const { vendor } = Astro.props;
+const meta = VENDOR_META[vendor];
+const count = ICON_CATALOG.filter((i) => i.vendor === vendor).length;
+---
+
+<BaseLayout
+  title={`${meta.label} Architecture Icons (${count} Free SVGs) | xyzicon.com`}
+  description={`Download and copy ${count} optimized ${meta.label} SVG & PNG architecture icons, or render them in 3D isometric cloud diagrams in XYZ Architecture Studio.`}
+  canonicalPath={`/icons/${vendor}`}
+>
+  <main class="mx-auto max-w-7xl px-4 py-12 sm:px-6">
+    <nav class="mb-6 flex items-center gap-2 font-mono text-xs text-slate-400">
+      <a href="/" class="hover:text-white">Home</a>
+      <span>/</span>
+      <span class="text-slate-200">{meta.short} Icons</span>
+    </nav>
+
+    <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <div class="font-mono text-xs font-bold uppercase" style={`color: ${meta.color}`}>
+          {meta.short} ARCHITECTURE ICON PACK
+        </div>
+        <h1 class="mt-1 text-3xl font-extrabold text-white sm:text-4xl">
+          {meta.label} Icons ({count})
+        </h1>
+        <p class="mt-2 max-w-2xl text-sm text-slate-400">{meta.description}</p>
+      </div>
+      <a
+        href="/studio"
+        class="rounded-xl bg-sky-400 px-5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-300"
+      >
+        Diagram {meta.short} in 3D Studio →
+      </a>
+    </div>
+
+    <IconExplorer client:load initialVendor={vendor} limit={96} />
+  </main>
+</BaseLayout>
