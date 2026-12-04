@@ -55,30 +55,34 @@ const WELL_KNOWN_ALIASES: Record<string, string[]> = {
   'aws/simple-storage-service': ['s3', 'aws-s3', 'bucket', 'object-storage', 'aws_s3_bucket'],
   'aws/lambda': ['aws-lambda', 'serverless', 'function', 'aws_lambda_function'],
   'aws/api-gateway': ['apigw', 'aws-apigw', 'rest-api', 'aws_api_gateway_rest_api'],
-  'aws/dynamodb': ['ddb', 'nosql', 'aws_dynamodb_table'],
-  'aws/eventbridge': ['event-bus', 'aws_cloudwatch_event_bus'],
+  'aws/dynamo-db': ['dynamodb', 'dynamo', 'ddb', 'nosql', 'aws_dynamodb_table'],
+  'aws/event-bridge': ['eventbridge', 'event-bus', 'aws_cloudwatch_event_bus'],
   'aws/ec2': ['vm', 'compute', 'instance', 'aws_instance'],
   'aws/rds': ['postgres-aws', 'mysql-aws', 'aws_db_instance'],
-  'aws/cloudfront': ['cdn-aws', 'aws_cloudfront_distribution'],
+  'aws/cloud-front': ['cloudfront', 'cdn', 'cdn-aws', 'aws_cloudfront_distribution'],
   'aws/route-53': ['route53', 'dns-aws', 'aws_route53_zone'],
-  'aws/sqs': ['queue-aws', 'aws_sqs_queue'],
-  'aws/sns': ['pubsub-aws', 'aws_sns_topic'],
-  'aws/ecs': ['fargate', 'containers-aws', 'aws_ecs_service'],
-  'aws/eks': ['k8s-aws', 'kubernetes-aws', 'aws_eks_cluster'],
+  'aws/simple-queue-service': ['sqs', 'queue', 'queue-aws', 'aws_sqs_queue'],
+  'aws/simple-notification-service': ['sns', 'notifications', 'pubsub-aws', 'aws_sns_topic'],
+  'aws/elastic-container-service': ['ecs', 'fargate', 'aws_ecs_cluster', 'containers-aws', 'aws_ecs_service'],
+  'aws/elastic-kubernetes-service': ['eks', 'k8s-aws', 'kubernetes-aws', 'aws_eks_cluster'],
   'aws/bedrock': ['aws-ai', 'foundation-models', 'aws_bedrock'],
-  'aws/sagemaker': ['ml-aws', 'aws_sagemaker'],
+  'aws/sage-maker': ['sagemaker', 'ml-aws', 'aws_sagemaker'],
   'aws/waf': ['aws-waf', 'firewall-aws'],
   'aws/kinesis-data-streams': ['kinesis', 'streaming-aws'],
   'aws/direct-connect': ['dx', 'hybrid-aws'],
-  'aws/iot-core': ['iot-aws', 'mqtt-aws'],
-  'aws/vpc': ['network-aws', 'aws_vpc'],
+  'aws/io-t-core': ['iot-core', 'iot', 'iot-aws', 'mqtt-aws'],
+  'aws/virtual-private-cloud': ['vpc', 'network-aws', 'aws_vpc'],
   'aws/cognito': ['auth-aws', 'aws_cognito_user_pool'],
   'aws/step-functions': ['sfn', 'workflow-aws'],
+  'aws/cloud-watch': ['cloudwatch', 'monitoring-aws', 'aws_cloudwatch_log_group'],
+  'aws/elasti-cache': ['elasticache', 'redis-aws', 'memcached', 'aws_elasticache_cluster'],
+  'aws/elastic-load-balancing': ['elb', 'alb', 'nlb', 'load-balancer', 'aws_lb'],
+  'aws/aurora': ['aurora-aws', 'aws_rds_cluster'],
   'aws/secrets-manager': ['secrets-aws', 'kms'],
   // Azure
   'azure/azure-cosmos-db': ['cosmosdb', 'cosmos', 'nosql-azure', 'Microsoft.DocumentDB/databaseAccounts'],
   'azure/api-management-services': ['apim', 'api-management', 'Microsoft.ApiManagement/service'],
-  'azure/azure-openai': ['aoai', 'openai-azure', 'gpt-azure'],
+  'azure/azure-open-ai': ['azure-openai', 'openai', 'aoai', 'openai-azure', 'gpt-azure'],
   'azure/cognitive-search': ['ai-search', 'azure-ai-search', 'search-azure'],
   'azure/function-apps': ['azure-functions', 'functions', 'serverless-azure'],
   'azure/kubernetes-services': ['aks', 'azure-aks', 'k8s-azure'],
@@ -87,15 +91,16 @@ const WELL_KNOWN_ALIASES: Record<string, string[]> = {
   'azure/virtual-networks': ['vnet', 'azure-vnet', 'Microsoft.Network/virtualNetworks'],
   'azure/key-vaults': ['keyvault', 'kv', 'secrets-azure'],
   'azure/event-hubs': ['eventhub', 'streaming-azure'],
-  'azure/service-bus': ['servicebus', 'queue-azure'],
-  'azure/container-apps': ['aca', 'container-apps'],
+  'azure/azure-service-bus': ['service-bus', 'servicebus', 'queue-azure'],
+  'azure/container-apps-environments': ['aca', 'container-apps', 'azure-container-apps'],
   'azure/sql-database': ['azure-sql', 'sql-azure'],
-  'azure/expressroute-circuits': ['expressroute', 'hybrid-azure'],
+  'azure/express-route-circuits': ['expressroute-circuits', 'expressroute', 'hybrid-azure'],
   'azure/firewalls': ['azure-firewall', 'firewall-azure'],
-  'azure/iot-hub': ['iothub', 'iot-azure'],
+  'azure/io-t-hub': ['iot-hub', 'iothub', 'iot-azure'],
   'azure/digital-twins': ['digital-twin', 'twins-azure'],
   'azure/monitor': ['azure-monitor', 'observability-azure'],
   'azure/app-services': ['webapp', 'app-service'],
+  'azure/cache-redis': ['redis', 'azure-redis', 'redis-cache', 'redis-caches'],
   // GCP
   'gcp/bigquery': ['bq', 'warehouse-gcp', 'google_bigquery_dataset'],
   'gcp/cloud-run': ['cloudrun', 'serverless-gcp', 'google_cloud_run_service'],
@@ -108,7 +113,7 @@ const WELL_KNOWN_ALIASES: Record<string, string[]> = {
   'gcp/cloud-spanner': ['spanner', 'global-db-gcp'],
   'gcp/cloud-armor': ['waf-gcp', 'armor'],
   'gcp/cloud-cdn': ['cdn-gcp'],
-  'gcp/apigee-api-management': ['apigee', 'api-gateway-gcp'],
+  'gcp/apigee-api-platform': ['apigee', 'api-gateway-gcp'],
   // Entra
   'entra/microsoft-entra-id': ['entra-id', 'azure-ad', 'aad', 'sso', 'idp'],
   // Microsoft Fabric
@@ -135,25 +140,25 @@ const WELL_KNOWN_ALIASES: Record<string, string[]> = {
 
 const CORE_SLUGS = new Set([
   // AWS
-  'aws/simple-storage-service', 'aws/lambda', 'aws/api-gateway', 'aws/dynamodb',
-  'aws/eventbridge', 'aws/ec2', 'aws/rds', 'aws/cloudfront', 'aws/route-53',
-  'aws/sqs', 'aws/sns', 'aws/ecs', 'aws/eks', 'aws/bedrock', 'aws/sagemaker',
-  'aws/waf', 'aws/kinesis-data-streams', 'aws/direct-connect', 'aws/iot-core',
-  'aws/vpc', 'aws/cognito', 'aws/step-functions', 'aws/secrets-manager',
-  'aws/elastic-load-balancing', 'aws/cloudwatch', 'aws/elasticache', 'aws/aurora',
+  'aws/simple-storage-service', 'aws/lambda', 'aws/api-gateway', 'aws/dynamo-db',
+  'aws/event-bridge', 'aws/ec2', 'aws/rds', 'aws/cloud-front', 'aws/route-53',
+  'aws/simple-queue-service', 'aws/simple-notification-service', 'aws/elastic-container-service', 'aws/elastic-kubernetes-service', 'aws/bedrock', 'aws/sage-maker',
+  'aws/waf', 'aws/kinesis-data-streams', 'aws/direct-connect', 'aws/io-t-core',
+  'aws/virtual-private-cloud', 'aws/cognito', 'aws/step-functions', 'aws/secrets-manager',
+  'aws/elastic-load-balancing', 'aws/cloud-watch', 'aws/elasti-cache', 'aws/aurora',
   // Azure
-  'azure/azure-cosmos-db', 'azure/api-management-services', 'azure/azure-openai',
+  'azure/azure-cosmos-db', 'azure/api-management-services', 'azure/azure-open-ai',
   'azure/cognitive-search', 'azure/function-apps', 'azure/kubernetes-services',
   'azure/front-door-and-cdn-profiles', 'azure/storage-accounts', 'azure/virtual-networks',
-  'azure/key-vaults', 'azure/event-hubs', 'azure/service-bus', 'azure/container-apps',
-  'azure/sql-database', 'azure/expressroute-circuits', 'azure/firewalls', 'azure/iot-hub',
+  'azure/key-vaults', 'azure/event-hubs', 'azure/azure-service-bus', 'azure/container-apps-environments',
+  'azure/sql-database', 'azure/express-route-circuits', 'azure/firewalls', 'azure/io-t-hub',
   'azure/digital-twins', 'azure/monitor', 'azure/app-services', 'azure/application-gateways',
   'azure/azure-databricks', 'azure/azure-synapse-analytics', 'azure/private-link',
-  'azure/bastions', 'azure/redis-caches',
+  'azure/bastions', 'azure/cache-redis',
   // GCP
   'gcp/bigquery', 'gcp/cloud-run', 'gcp/google-kubernetes-engine', 'gcp/pubsub',
   'gcp/dataflow', 'gcp/vertex-ai', 'gcp/cloud-storage', 'gcp/cloud-sql',
-  'gcp/cloud-spanner', 'gcp/cloud-armor', 'gcp/cloud-cdn', 'gcp/apigee-api-management',
+  'gcp/cloud-spanner', 'gcp/cloud-armor', 'gcp/cloud-cdn', 'gcp/apigee-api-platform',
   'gcp/cloud-functions', 'gcp/cloud-load-balancing', 'gcp/cloud-monitoring',
   // Entra
   'entra/microsoft-entra-id', 'entra/microsoft-entra-id-governance',
@@ -178,6 +183,53 @@ function titleCase(slug: string): string {
     .filter(Boolean)
     .map((w) => (UPPER.has(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
     .join(' ');
+}
+
+/** Display words straight from the vendor's file name: `Amazon-DynamoDB_Table` → `DynamoDB Table`. */
+function wordsFromFileName(clean: string): string {
+  return clean.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The file name lower-cased without splitting CamelCase (`CloudFront` → `cloudfront`). Our slugs split
+ * CamelCase (`cloud-front`) and stay that way for stable URLs, so this joined form is added as an alias:
+ * it is what people type when they search.
+ */
+function joinedSlug(clean: string): string {
+  return clean.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+const CATEGORY_FIXES: Record<string, string> = {
+  'Networking Content Delivery': 'Networking & Content Delivery',
+  'Security Identity': 'Security, Identity & Compliance',
+  'Security Identity Compliance': 'Security, Identity & Compliance',
+  'Front End Web Mobile': 'Front-End Web & Mobile',
+  'Management Governance': 'Management & Governance',
+  'Management Tools': 'Management & Governance',
+  'Migration Modernization': 'Migration & Modernization',
+  'Io T': 'Internet of Things',
+  'Internet Of Things': 'Internet of Things',
+  'IOT': 'Internet of Things',
+  'Devops': 'DevOps',
+  'Cloud Financial Management': 'Cloud Financial Management',
+};
+
+/** Cleans a raw folder name into a readable category (`Res_Networking-Content-Delivery` → `Networking & Content Delivery`). */
+function prettyCategory(raw: string): string {
+  if (/^(Arch-?)?Category/i.test(raw)) return 'Service Categories';
+  const words = raw
+    .replace(/^(Arch|Res)[_-]/i, '')
+    // `AI_+_Machine_Learning`, `AI _ Machine Learning`, `Compute + Containers`
+    .replace(/\s*(?:_\+_|\+|_&_|&)\s*|\s+_\s+/g, ' & ')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+and\s+/gi, ' & ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const titled = words
+    .split(' ')
+    .map((w) => (w === '&' ? w : titleCase(slugify(w))))
+    .join(' ');
+  return CATEGORY_FIXES[titled] ?? titled;
 }
 
 function extractDominantColor(svg: string, fallback: string): string {
@@ -261,6 +313,7 @@ function collectLegacyIcons(): Array<{
   rawPath: string;
   priority: number;
   fallbackColor: string;
+  altSlug?: string;
 }> {
   const picked = new Map<string, {
     vendor: VendorId;
@@ -270,6 +323,7 @@ function collectLegacyIcons(): Array<{
     rawPath: string;
     priority: number;
     fallbackColor: string;
+    altSlug?: string;
   }>();
 
   const register = (item: {
@@ -280,6 +334,7 @@ function collectLegacyIcons(): Array<{
     rawPath: string;
     priority: number;
     fallbackColor: string;
+    altSlug?: string;
   }) => {
     const key = `${item.vendor}/${item.slug}`;
     const existing = picked.get(key);
@@ -310,12 +365,13 @@ function collectLegacyIcons(): Array<{
     if (!slug || slug.length < 2) continue;
 
     const parts = rel.split('/');
-    const rawCat = parts.length > 2 ? parts[1].replace(/^Arch_/, '').replace(/-/g, ' ') : 'Cloud Services';
+    const rawCat = parts.length > 2 ? parts[1] : 'Cloud Services';
     register({
       vendor: 'aws',
       slug,
-      name: `AWS ${titleCase(slug)}`,
-      category: titleCase(slugify(rawCat)),
+      altSlug: joinedSlug(clean),
+      name: `AWS ${wordsFromFileName(clean)}`,
+      category: prettyCategory(rawCat),
       rawPath: file,
       priority,
       fallbackColor: '#FF9900',
@@ -332,11 +388,13 @@ function collectLegacyIcons(): Array<{
     if (!slug || slug.length < 2) continue;
     const parts = rel.split('/');
     const rawCat = parts.length >= 2 ? parts[parts.length - 2] : 'Azure Services';
+    const words = wordsFromFileName(clean);
     register({
       vendor: 'azure',
       slug,
-      name: titleCase(slug).startsWith('Azure ') ? titleCase(slug) : `Azure ${titleCase(slug)}`,
-      category: titleCase(slugify(rawCat.replace(/\+/g, ' and '))),
+      altSlug: joinedSlug(clean),
+      name: /^Azure /i.test(words) ? words : `Azure ${words}`,
+      category: prettyCategory(rawCat.replace(/\+/g, ' and ')),
       rawPath: file,
       priority: 10,
       fallbackColor: '#0078D4',
@@ -359,7 +417,7 @@ function collectLegacyIcons(): Array<{
       vendor: 'gcp',
       slug,
       name: `GCP ${titleCase(slug)}`,
-      category: rawCat === 'SVG' ? (parts[parts.length - 3] ?? 'Google Cloud') : titleCase(slugify(rawCat)),
+      category: prettyCategory(rawCat === 'SVG' ? (parts[parts.length - 3] ?? 'Google Cloud') : rawCat),
       rawPath: file,
       priority,
       fallbackColor: '#4285F4',
@@ -507,7 +565,9 @@ function main() {
       slug: item.slug,
       name: item.name,
       category: item.category,
-      aliases: Array.from(new Set([item.slug, ...extraAliases])),
+      aliases: Array.from(
+        new Set([item.slug, ...(item.altSlug && item.altSlug !== item.slug ? [item.altSlug] : []), ...extraAliases])
+      ),
       tags: Array.from(new Set([item.vendor, ...slugTokens, ...item.category.toLowerCase().split(/\s+/)])),
       dominantColor: extractDominantColor(optimized, item.fallbackColor),
       svgUrl: `/icons/${item.vendor}/${item.slug}.svg`,

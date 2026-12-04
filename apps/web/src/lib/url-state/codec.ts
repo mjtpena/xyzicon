@@ -80,7 +80,7 @@ function sanitizeNodes(raw: unknown, validGroupIds: Set<string>): DiagramNode[] 
     const groupId = typeof n.groupId === 'string' && validGroupIds.has(n.groupId) ? n.groupId : undefined;
     nodes.push({
       id: n.id.trim(),
-      icon: typeof n.icon === 'string' && n.icon.trim() ? n.icon.trim() : 'generic/compute',
+      icon: typeof n.icon === 'string' && n.icon.trim() ? n.icon.trim() : 'generic/client-web',
       label: typeof n.label === 'string' && n.label.trim() ? n.label : n.id.trim(),
       subtitle: typeof n.subtitle === 'string' ? n.subtitle : undefined,
       badge: typeof n.badge === 'string' ? n.badge : undefined,

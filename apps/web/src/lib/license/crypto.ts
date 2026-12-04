@@ -66,14 +66,17 @@ function readRevocationCache(): RevocationCache | null {
  * Returns the refunded-key fingerprints, fetched from the license worker at most once a day.
  * Fails open: offline or unreachable worker → last cached list, or none.
  */
-async function loadRevokedFingerprints(): Promise<string[]> {
+async function loadRevokedFingerprints(fresh = false): Promise<string[]> {
   if (!LICENSE_API_URL || typeof window === 'undefined' || typeof fetch !== 'function') return [];
   const cached = readRevocationCache();
-  if (cached && Date.now() - cached.checkedAt < REVOCATION_TTL_MS) return cached.fingerprints;
+  if (!fresh && cached && Date.now() - cached.checkedAt < REVOCATION_TTL_MS) return cached.fingerprints;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REVOCATION_TIMEOUT_MS);
-    const res = await fetch(`${LICENSE_API_URL}/revocations`, { signal: controller.signal });
+    const res = await fetch(`${LICENSE_API_URL}/revocations`, {
+      signal: controller.signal,
+      cache: fresh ? 'no-store' : 'default',
+    });
     clearTimeout(timer);
     if (!res.ok) return cached?.fingerprints ?? [];
     const body = (await res.json()) as { fingerprints?: unknown };
@@ -94,9 +97,12 @@ async function loadRevokedFingerprints(): Promise<string[]> {
   }
 }
 
-/** True when the key's SHA-256 fingerprint is on the worker's refund revocation list. */
-export async function isLicenseRevoked(key: string): Promise<boolean> {
-  const revoked = await loadRevokedFingerprints();
+/**
+ * True when the key's SHA-256 fingerprint is on the worker's refund revocation list.
+ * `fresh` skips the daily cache (used when someone activates a key, e.g. after re-buying).
+ */
+export async function isLicenseRevoked(key: string, fresh = false): Promise<boolean> {
+  const revoked = await loadRevokedFingerprints(fresh);
   if (revoked.length === 0) return false;
   return revoked.includes(await sha256Hex(key.trim()));
 }
@@ -178,12 +184,24 @@ function resolvePublicKeys(customPubKeyB64Url?: string, kid?: string): string[] 
   return keys;
 }
 
+/**
+ * Why a key failed: `invalid` (malformed or bad signature), `revoked` (refunded), or `environment`
+ * (this browser or build could not check it: missing Web Crypto/Ed25519, no public key configured).
+ */
+export type LicenseFailureReason = 'invalid' | 'revoked' | 'environment';
+
+export interface VerifyOptions {
+  /** Re-fetch the revocation list instead of using the daily cache. Pass when a person activates a key. */
+  freshRevocations?: boolean;
+}
+
 export async function verifyProLicenseKey(
   rawKey: string,
-  customPubKeyB64Url?: string
-): Promise<{ valid: boolean; license?: VerifiedLicense; error?: string }> {
+  customPubKeyB64Url?: string,
+  opts: VerifyOptions = {}
+): Promise<{ valid: boolean; license?: VerifiedLicense; error?: string; reason?: LicenseFailureReason }> {
   const key = rawKey.trim();
-  if (!key) return { valid: false, error: 'Please enter a license key.' };
+  if (!key) return { valid: false, reason: 'invalid', error: 'Please enter a license key.' };
 
   // Documented DEV_DEMO unlock exclusively when running in local dev mode
   if (key === DEV_DEMO_KEY && IS_DEV_MODE) {
@@ -200,13 +218,13 @@ export async function verifyProLicenseKey(
   }
 
   if (!key.startsWith('XYZPRO-')) {
-    return { valid: false, error: 'License key must start with XYZPRO-.' };
+    return { valid: false, reason: 'invalid', error: 'License key must start with XYZPRO-.' };
   }
 
   const body = key.slice('XYZPRO-'.length);
   const parts = body.split('.');
   if (parts.length !== 2) {
-    return { valid: false, error: 'Invalid license format. Expected XYZPRO-<payload>.<signature>.' };
+    return { valid: false, reason: 'invalid', error: 'Invalid license format. Expected XYZPRO-<payload>.<signature>.' };
   }
 
   const [payloadB64, sigB64] = parts;
@@ -217,11 +235,11 @@ export async function verifyProLicenseKey(
     const payloadJson = decodeUtf8(base64UrlToUint8Array(payloadB64));
     parsed = JSON.parse(payloadJson);
   } catch {
-    return { valid: false, error: 'Malformed license payload.' };
+    return { valid: false, reason: 'invalid', error: 'Malformed license payload.' };
   }
 
   if (parsed.tier !== 'pro' || typeof parsed.email !== 'string' || !EMAIL_RE.test(parsed.email.trim())) {
-    return { valid: false, error: 'License payload is invalid or missing a valid email/tier.' };
+    return { valid: false, reason: 'invalid', error: 'License payload is invalid or missing a valid email/tier.' };
   }
 
   const kid = typeof parsed.kid === 'string' ? parsed.kid : undefined;
@@ -229,6 +247,7 @@ export async function verifyProLicenseKey(
   if (candidatePubKeys.length === 0) {
     return {
       valid: false,
+      reason: 'environment',
       error: 'License verification key is not configured for this build.',
     };
   }
@@ -236,7 +255,7 @@ export async function verifyProLicenseKey(
   try {
     const subtle = globalThis.crypto?.subtle;
     if (!subtle) {
-      return { valid: false, error: 'Web Crypto API unavailable in this environment.' };
+      return { valid: false, reason: 'environment', error: 'Web Crypto API unavailable in this environment.' };
     }
 
     const payloadBytes = new TextEncoder().encode(payloadB64);
@@ -266,11 +285,11 @@ export async function verifyProLicenseKey(
     }
 
     if (!verified) {
-      return { valid: false, error: 'License signature verification failed.' };
+      return { valid: false, reason: 'invalid', error: 'License signature verification failed.' };
     }
 
-    if (await isLicenseRevoked(key)) {
-      return { valid: false, error: 'This license was refunded and is no longer active.' };
+    if (await isLicenseRevoked(key, opts.freshRevocations)) {
+      return { valid: false, reason: 'revoked', error: 'This license was refunded and is no longer active.' };
     }
 
     return {
@@ -290,11 +309,13 @@ export async function verifyProLicenseKey(
     if (err instanceof DOMException && err.name === 'NotSupportedError') {
       return {
         valid: false,
+        reason: 'environment',
         error: 'Your browser does not support Web Crypto Ed25519 yet. Please update to a recent Chrome, Edge, Firefox, or Safari.',
       };
     }
     return {
       valid: false,
+      reason: 'environment',
       error: err instanceof Error ? err.message : 'Unable to verify Ed25519 signature.',
     };
   }
@@ -332,7 +353,10 @@ export function getStoredLicense(): VerifiedLicense | null {
 }
 
 /**
- * Re-verifies the stored license key's Ed25519 signature. Clears tampered/invalid entries.
+ * Re-verifies the stored license key's Ed25519 signature. Only a refunded key is removed from
+ * storage: anything else (an old browser, a temporarily misconfigured build, a tampered entry)
+ * just means "not Pro right now", so a paying customer never has to dig out their email again
+ * because of a transient problem.
  */
 export async function getVerifiedStoredLicense(
   customPubKeyB64Url?: string
@@ -341,7 +365,7 @@ export async function getVerifiedStoredLicense(
   if (!stored) return null;
   const res = await verifyProLicenseKey(stored.key, customPubKeyB64Url);
   if (!res.valid || !res.license) {
-    clearStoredLicense();
+    if (res.reason === 'revoked') clearStoredLicense();
     return null;
   }
   return res.license;

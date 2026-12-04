@@ -66,7 +66,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const handleActivate = async (raw: string) => {
     setVerifying(true);
     setStatus({ type: 'idle' });
-    const res = await verifyProLicenseKey(raw);
+    const res = await verifyProLicenseKey(raw, undefined, { freshRevocations: true });
     setVerifying(false);
     if (res.valid && res.license) {
       saveStoredLicense(res.license);

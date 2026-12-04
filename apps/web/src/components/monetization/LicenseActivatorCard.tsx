@@ -41,7 +41,7 @@ export const LicenseActivatorCard: React.FC = () => {
   const activate = async (raw: string) => {
     setBusy(true);
     setError(null);
-    const res = await verifyProLicenseKey(raw);
+    const res = await verifyProLicenseKey(raw, undefined, { freshRevocations: true });
     setBusy(false);
     if (res.valid && res.license) {
       saveStoredLicense(res.license);

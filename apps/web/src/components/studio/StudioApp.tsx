@@ -10,6 +10,7 @@ import {
   Film,
   FolderOpen,
   FolderPlus,
+  History,
   Keyboard,
   KeyRound,
   Layers,
@@ -70,6 +71,15 @@ import {
 } from '../../lib/studio/graph-ops';
 import { createHistory, historyReducer } from '../../lib/studio/history';
 import {
+  pushRecent,
+  readAutosave,
+  readRecent,
+  sameDiagram,
+  writeAutosave,
+  type StorageLike,
+  type StoredDiagram,
+} from '../../lib/studio/recent';
+import {
   DEFAULT_DIAGRAM,
   NODE_HEIGHT,
   NODE_WIDTH,
@@ -101,10 +111,34 @@ type LeftTab = 'icons' | 'dsl' | 'iac' | 'blueprints';
 type Selection = { kind: 'node' | 'edge' | 'group'; id: string } | null;
 type ToastState = { msg: string; kind: 'success' | 'error' } | null;
 
-const AUTOSAVE_KEY = 'xyzicon:studio:autosave:v1';
 const AUTOSAVE_DELAY_MS = 600;
 const TEXT_COMMIT_DELAY_MS = 600;
 const MAX_OPEN_FILE_BYTES = 5 * 1024 * 1024;
+
+/** localStorage, or null where it is blocked (some private modes and sandboxed iframes). */
+function browserStorage(): StorageLike | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps a diagram that is about to be replaced in "Recent diagrams" (the untouched sample is skipped). */
+function rememberDiagram(graph: DiagramGraph): void {
+  if (sameDiagram(graph, DEFAULT_DIAGRAM)) return;
+  const store = browserStorage();
+  if (store) pushRecent(store, { savedAt: Date.now(), graph });
+}
+
+function timeAgo(ts: number): string {
+  const mins = Math.round((Date.now() - ts) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(ts).toLocaleDateString();
+}
 
 const IAC_FORMATS: Array<[IacFormat | 'auto', string]> = [
   ['auto', 'Auto-detect'],
@@ -251,6 +285,8 @@ export const StudioApp: React.FC = () => {
   const [upgradeModal, setUpgradeModal] = useState<{ open: boolean; feature?: string }>({ open: false });
   const [licenseManagerOpen, setLicenseManagerOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [recentList, setRecentList] = useState<StoredDiagram[] | null>(null);
+  const lastAutosaveAtRef = useRef(0);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [exportProgress, setExportProgress] = useState<{ label: string; pct: number } | null>(null);
@@ -386,7 +422,11 @@ export const StudioApp: React.FC = () => {
         edges: input.edges.filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target)),
       };
       const laid = opts.forceLayout || !hasComputedPositions(clean) ? await layoutSafely(clean) : clean;
-      if (opts.record) commitGraph(laid);
+      if (opts.record) {
+        // Replacing the canvas (blueprint, import, open file, recent): keep the old one restorable.
+        rememberDiagram(graphRef.current);
+        commitGraph(laid);
+      }
       else dispatch({ type: 'reset', graph: laid });
       setSelection(null);
       setFitSignal((n) => n + 1);
@@ -417,6 +457,13 @@ export const StudioApp: React.FC = () => {
       hydratedGraphRef.current = g;
       hydratedRef.current = true;
     };
+    // Opening a share link, blueprint or ?add= shows that diagram, but whatever was autosaved before
+    // is kept in "Recent diagrams" (and the autosave itself is untouched until the first edit).
+    const stashAutosave = () => {
+      const store = browserStorage();
+      const prev = store ? readAutosave(store) : null;
+      if (store && prev) pushRecent(store, prev);
+    };
 
     (async () => {
       let verifiedLicense = await getVerifiedStoredLicense();
@@ -428,7 +475,7 @@ export const StudioApp: React.FC = () => {
       const activateKey = hashActivateMatch ? decodeURIComponent(hashActivateMatch[1]) : params.get('activate');
 
       if (activateKey) {
-        const res = await verifyProLicenseKey(activateKey);
+        const res = await verifyProLicenseKey(activateKey, undefined, { freshRevocations: true });
         if (res.valid && res.license) {
           saveStoredLicense(res.license);
           verifiedLicense = res.license;
@@ -447,6 +494,7 @@ export const StudioApp: React.FC = () => {
 
       const hashGraph = decodeDiagramFromHash(window.location.hash);
       if (hashGraph) {
+        stashAutosave();
         finish(await loadGraph(hashGraph, { record: false }));
         flash('Loaded diagram from shareable URL payload');
         return;
@@ -458,6 +506,7 @@ export const StudioApp: React.FC = () => {
         if (bp.tier === 'pro' && !verifiedLicense) {
           if (active) setUpgradeModal({ open: true, feature: bp.title });
         } else {
+          stashAutosave();
           finish(await loadGraph(bp.graph, { record: false, forceLayout: true }));
           flash(`Loaded blueprint: ${bp.title}`);
           return;
@@ -488,20 +537,18 @@ export const StudioApp: React.FC = () => {
             { id: 'e3', source: 'primary', target: 'ai_obs', label: 'Metrics', pulse: 'amber', dashed: true },
           ],
         };
+        stashAutosave();
         finish(await loadGraph(starter, { record: false, forceLayout: true }));
         return;
       }
 
-      try {
-        const raw = window.localStorage.getItem(AUTOSAVE_KEY);
-        const saved = raw ? sanitizeDiagramGraph((JSON.parse(raw) as { graph?: unknown }).graph) : null;
-        if (saved) {
-          finish(await loadGraph(saved, { record: false }));
-          flash('Restored your autosaved diagram');
-          return;
-        }
-      } catch {
-        // Corrupt or inaccessible autosave: fall through to the default diagram
+      const store = browserStorage();
+      const saved = store ? readAutosave(store) : null;
+      if (saved) {
+        lastAutosaveAtRef.current = saved.savedAt;
+        finish(await loadGraph(saved.graph, { record: false }));
+        flash('Restored your autosaved diagram');
+        return;
       }
 
       finish(await loadGraph(DEFAULT_DIAGRAM, { record: false, forceLayout: true }));
@@ -516,13 +563,12 @@ export const StudioApp: React.FC = () => {
   // Autosave (debounced) once hydrated. On the first real edit, drop one-shot load params
   // (#d=, ?blueprint=, ?add=) from the URL so a refresh restores the autosave, not the original.
   useEffect(() => {
-    if (!hydratedRef.current) return;
+    // Nothing to save until the person edits what was loaded: just opening a share link or a
+    // blueprint must never overwrite their autosaved work.
+    if (!hydratedRef.current || graph === hydratedGraphRef.current) return;
     const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ savedAt: Date.now(), graph }));
-      } catch {
-        // Storage full or disabled — autosave is best-effort
-      }
+      const store = browserStorage();
+      if (store) lastAutosaveAtRef.current = writeAutosave(store, graph, lastAutosaveAtRef.current);
     }, AUTOSAVE_DELAY_MS);
 
     if (graph !== hydratedGraphRef.current) {
@@ -540,12 +586,9 @@ export const StudioApp: React.FC = () => {
 
   useEffect(() => {
     const saveNow = () => {
-      if (!hydratedRef.current) return;
-      try {
-        window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ savedAt: Date.now(), graph: graphRef.current }));
-      } catch {
-        // best-effort
-      }
+      if (!hydratedRef.current || graphRef.current === hydratedGraphRef.current) return;
+      const store = browserStorage();
+      if (store) lastAutosaveAtRef.current = writeAutosave(store, graphRef.current, lastAutosaveAtRef.current);
     };
     window.addEventListener('pagehide', saveNow);
     return () => window.removeEventListener('pagehide', saveNow);
@@ -715,6 +758,7 @@ export const StudioApp: React.FC = () => {
 
   const handleNew = useCallback(() => {
     setMoreMenuOpen(false);
+    rememberDiagram(graphRef.current);
     commitGraph((g) => ({
       title: 'Untitled Architecture',
       theme: g.theme,
@@ -872,7 +916,9 @@ export const StudioApp: React.FC = () => {
     const { graph: parsed, errors, warnings } = parseXyzDsl(next);
     setDslErrors(errors);
     setDslWarnings(warnings);
-    if (parsed.nodes.length === 0) return;
+    // While the text has a syntax error, keep the diagram as it was: applying a partial parse would
+    // drop the broken line's node (and swap it for a placeholder if an edge still points at it).
+    if (parsed.nodes.length === 0 || errors.length > 0) return;
     const { graph: merged, needsLayout } = mergeDslEdit(graphRef.current, parsed);
     const seq = ++dslLayoutSeqRef.current;
     if (needsLayout) {
@@ -905,7 +951,12 @@ export const StudioApp: React.FC = () => {
   const handleAddIconNode = (icon: IconEntry) => {
     const g = graphRef.current;
     const id = uniqueId(icon.slug, g.nodes.map((n) => n.id));
-    const pos = findFreePosition(g, insertionGroupId);
+    // Land next to the selected node (where the person is looking) when it shares the target group.
+    const anchor =
+      selectedNode && (selectedNode.groupId ?? undefined) === insertionGroupId && typeof selectedNode.x === 'number'
+        ? { x: selectedNode.x, y: selectedNode.y ?? 0 }
+        : undefined;
+    const pos = findFreePosition(g, insertionGroupId, anchor);
     const next = refitGroups({
       ...g,
       nodes: [
@@ -927,6 +978,8 @@ export const StudioApp: React.FC = () => {
     if (!insertionGroupId) setSelection({ kind: 'node', id });
     flash(insertionGroupLabel ? `Added ${icon.name} to ${insertionGroupLabel}` : `Added ${icon.name}`);
     if (isNarrowViewport()) setDockOpen(false);
+    // Wait for the render (and the inspector opening, which narrows the canvas) before panning.
+    requestAnimationFrame(() => requestAnimationFrame(() => canvasRef.current?.revealNode(id)));
   };
 
   const handleAddGroup = () => {
@@ -1315,6 +1368,18 @@ export const StudioApp: React.FC = () => {
                 <button type="button" role="menuitem" onClick={openFilePicker} className={menuItem}>
                   <FolderOpen className="h-3.5 w-3.5 text-sky-400" /> Open .xyz.json…
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    const store = browserStorage();
+                    setRecentList(store ? readRecent(store) : []);
+                  }}
+                  className={menuItem}
+                >
+                  <History className="h-3.5 w-3.5 text-sky-400" /> Recent diagrams…
+                </button>
                 <div className="md:hidden">
                   <div className="my-1 border-t border-white/8" />
                   <button
@@ -1631,6 +1696,12 @@ export const StudioApp: React.FC = () => {
                       </button>
                     ))}
                   </div>
+                  {iconResults.length === 0 && (
+                    <p className="mt-3 rounded-lg border border-dashed border-white/10 p-3 text-center text-[11px] text-slate-400">
+                      No icons match “{iconQuery.trim()}”. Try the service name (e.g. “queue”, “cdn”, “redis”) or a
+                      shorter word.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -2346,6 +2417,40 @@ export const StudioApp: React.FC = () => {
               See Pro plans
             </button>
           </p>
+        )}
+      </StudioDialog>
+
+      <StudioDialog open={recentList !== null} title="Recent diagrams" onClose={() => setRecentList(null)}>
+        {recentList && recentList.length === 0 ? (
+          <p className="text-xs text-slate-400">
+            Nothing here yet. When a share link, blueprint, import or New replaces your diagram, the previous one is
+            kept here (in this browser only).
+          </p>
+        ) : (
+          <ul className="space-y-1.5">
+            {recentList?.map((entry, i) => (
+              <li key={`${entry.savedAt}-${i}`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecentList(null);
+                    void loadGraph(entry.graph, { record: true }).then(() =>
+                      flash(`Opened "${entry.graph.title}" — Ctrl+Z goes back`)
+                    );
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2 text-left text-xs hover:border-sky-400/50"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold text-slate-100">{entry.graph.title || 'Untitled'}</span>
+                    <span className="text-[11px] text-slate-400">
+                      {entry.graph.nodes.length} nodes · {entry.graph.edges.length} connections
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[11px] text-slate-500">{timeAgo(entry.savedAt)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </StudioDialog>
 

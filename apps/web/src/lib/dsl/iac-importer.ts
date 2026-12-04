@@ -10,29 +10,33 @@ import type {
 
 export type IacFormat = 'terraform' | 'bicep' | 'docker-compose' | 'mermaid';
 
-const RESOURCE_TO_ICON: Record<string, string> = {
+export const RESOURCE_TO_ICON: Record<string, string> = {
   // Terraform AWS
   aws_lambda_function: 'aws/lambda',
   aws_api_gateway_rest_api: 'aws/api-gateway',
   aws_apigatewayv2_api: 'aws/api-gateway',
-  aws_dynamodb_table: 'aws/dynamodb',
+  aws_dynamodb_table: 'aws/dynamo-db',
   aws_s3_bucket: 'aws/simple-storage-service',
   aws_instance: 'aws/ec2',
   aws_db_instance: 'aws/rds',
   aws_rds_cluster: 'aws/aurora',
-  aws_eks_cluster: 'aws/eks',
-  aws_ecs_service: 'aws/ecs',
-  aws_sqs_queue: 'aws/sqs',
-  aws_sns_topic: 'aws/sns',
-  aws_cloudwatch_event_bus: 'aws/eventbridge',
-  aws_cloudfront_distribution: 'aws/cloudfront',
+  aws_eks_cluster: 'aws/elastic-kubernetes-service',
+  aws_ecs_service: 'aws/elastic-container-service',
+  aws_sqs_queue: 'aws/simple-queue-service',
+  aws_sns_topic: 'aws/simple-notification-service',
+  aws_cloudwatch_event_bus: 'aws/event-bridge',
+  aws_cloudfront_distribution: 'aws/cloud-front',
   aws_route53_zone: 'aws/route-53',
   aws_lb: 'aws/elastic-load-balancing',
-  aws_vpc: 'aws/vpc',
+  aws_vpc: 'aws/virtual-private-cloud',
   aws_wafv2_web_acl: 'aws/waf',
   aws_cognito_user_pool: 'aws/cognito',
   aws_kinesis_stream: 'aws/kinesis-data-streams',
-  aws_elasticache_cluster: 'aws/elasticache',
+  aws_elasticache_cluster: 'aws/elasti-cache',
+  aws_iam_role: 'aws/identity-access-management-role',
+  aws_iam_policy: 'aws/identity-and-access-management',
+  aws_cloudwatch_log_group: 'aws/cloud-watch',
+  aws_ecs_cluster: 'aws/elastic-container-service',
   // Terraform Azure
   azurerm_cosmosdb_account: 'azure/azure-cosmos-db',
   azurerm_api_management: 'azure/api-management-services',
@@ -43,11 +47,11 @@ const RESOURCE_TO_ICON: Record<string, string> = {
   azurerm_virtual_network: 'azure/virtual-networks',
   azurerm_key_vault: 'azure/key-vaults',
   azurerm_mssql_database: 'azure/sql-database',
-  azurerm_servicebus_namespace: 'azure/service-bus',
+  azurerm_servicebus_namespace: 'azure/azure-service-bus',
   azurerm_eventhub_namespace: 'azure/event-hubs',
-  azurerm_container_app: 'azure/container-apps',
+  azurerm_container_app: 'azure/container-apps-environments',
   azurerm_cdn_frontdoor_profile: 'azure/front-door-and-cdn-profiles',
-  azurerm_cognitive_account: 'azure/azure-openai',
+  azurerm_cognitive_account: 'azure/azure-open-ai',
   azurerm_search_service: 'azure/cognitive-search',
   // Terraform GCP
   google_bigquery_dataset: 'gcp/bigquery',
@@ -68,10 +72,10 @@ const RESOURCE_TO_ICON: Record<string, string> = {
   'microsoft.network/virtualnetworks': 'azure/virtual-networks',
   'microsoft.keyvault/vaults': 'azure/key-vaults',
   'microsoft.sql/servers': 'azure/sql-database',
-  'microsoft.servicebus/namespaces': 'azure/service-bus',
+  'microsoft.servicebus/namespaces': 'azure/azure-service-bus',
   'microsoft.eventhub/namespaces': 'azure/event-hubs',
-  'microsoft.app/containerapps': 'azure/container-apps',
-  'microsoft.cognitiveservices/accounts': 'azure/azure-openai',
+  'microsoft.app/containerapps': 'azure/container-apps-environments',
+  'microsoft.cognitiveservices/accounts': 'azure/azure-open-ai',
   'microsoft.search/searchservices': 'azure/cognitive-search',
   'microsoft.cdn/profiles': 'azure/front-door-and-cdn-profiles',
 };
@@ -95,42 +99,81 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+type SourceLang = 'hcl' | 'bicep';
+
 /**
- * Extracts a balanced `{ ... }` block starting at the opening brace index.
+ * Scans Terraform (HCL) or Bicep source and blanks out comments, keeping every character's index
+ * (newlines stay). With `blankStrings`, string and heredoc contents are blanked too, which gives a
+ * "structure only" view for brace matching. HCL strings are double-quoted (`'` is just a character,
+ * so `# don't` in a comment or `"it's"` never opens a string); Bicep strings are single-quoted.
  */
-function extractBraceBlock(input: string, openBraceIdx: number): { body: string; endIdx: number } {
-  let depth = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-  for (let i = openBraceIdx; i < input.length; i++) {
+function maskSource(input: string, lang: SourceLang, blankStrings: boolean): string {
+  const blank = (s: string) => s.replace(/[^\n]/g, ' ');
+  const quote = lang === 'hcl' ? '"' : "'";
+  let out = '';
+  let i = 0;
+  const n = input.length;
+  while (i < n) {
     const ch = input[i];
-    if (escaped) {
-      escaped = false;
+    const next = input[i + 1];
+    if (ch === quote) {
+      let j = i + 1;
+      while (j < n && input[j] !== quote && input[j] !== '\n') j += input[j] === '\\' ? 2 : 1;
+      const end = Math.min(j + 1, n);
+      out += blankStrings ? ch + blank(input.slice(i + 1, j)) + input.slice(j, end) : input.slice(i, end);
+      i = end;
       continue;
     }
-    if (ch === '\\') {
-      escaped = true;
+    if (lang === 'hcl' && ch === '<' && next === '<') {
+      const head = /^<<-?([A-Za-z_][A-Za-z0-9_]*)[^\n]*\n/.exec(input.slice(i));
+      if (head) {
+        const bodyStart = i + head[0].length;
+        const close = new RegExp(`^[ \\t]*${head[1]}[ \\t]*$`, 'm').exec(input.slice(bodyStart));
+        const end = close ? bodyStart + close.index + close[0].length : n;
+        out += blankStrings ? input.slice(i, bodyStart) + blank(input.slice(bodyStart, end)) : input.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
+    if ((lang === 'hcl' && ch === '#') || (ch === '/' && next === '/')) {
+      let j = i;
+      while (j < n && input[j] !== '\n') j++;
+      out += blank(input.slice(i, j));
+      i = j;
       continue;
     }
-    if (!inDouble && ch === "'") {
-      inSingle = !inSingle;
+    if (ch === '/' && next === '*') {
+      const close = input.indexOf('*/', i + 2);
+      const end = close < 0 ? n : close + 2;
+      out += blank(input.slice(i, end));
+      i = end;
       continue;
     }
-    if (!inSingle && ch === '"') {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (inSingle || inDouble) continue;
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Finds the `}` matching the `{` at `openBraceIdx`, using a structure-only view (comments, strings and
+ * heredocs blanked) so braces inside them are ignored. Returns the body from `text` (same indices).
+ */
+function extractBraceBlock(
+  text: string,
+  structure: string,
+  openBraceIdx: number
+): { body: string; endIdx: number } {
+  let depth = 0;
+  for (let i = openBraceIdx; i < structure.length; i++) {
+    const ch = structure[i];
     if (ch === '{') depth++;
     else if (ch === '}') {
       depth--;
-      if (depth === 0) {
-        return { body: input.slice(openBraceIdx + 1, i), endIdx: i };
-      }
+      if (depth === 0) return { body: text.slice(openBraceIdx + 1, i), endIdx: i };
     }
   }
-  return { body: input.slice(openBraceIdx + 1), endIdx: input.length };
+  return { body: text.slice(openBraceIdx + 1), endIdx: text.length };
 }
 
 export function detectIacFormat(input: string): IacFormat {
@@ -173,7 +216,17 @@ const TF_CONTAINERS: Record<string, { rank: number; color: string; label: string
   azurerm_resource_group: { rank: 2, color: '#0078D4', label: 'Resource group' },
 };
 
-function importTerraform(input: string): Parts {
+/** Terraform resource names that say nothing on their own (`aws_vpc.this`, `aws_s3_bucket.main`). */
+const GENERIC_TF_NAMES = new Set(['this', 'main', 'default', 'example', 'primary', 'resource', 'self']);
+
+function tfTypeLabel(type: string): string {
+  return cleanLabel(type.replace(/^(aws|azurerm|azuread|google|kubernetes|helm)_/i, ''));
+}
+
+function importTerraform(rawInput: string): Parts {
+  // Comments are blanked (indices kept) so a commented-out block or a `# don't` never confuses parsing.
+  const input = maskSource(rawInput, 'hcl', false);
+  const structure = maskSource(rawInput, 'hcl', true);
   const groups: DiagramGroup[] = [];
   const nodes: DiagramNode[] = [];
   const edges: DiagramEdge[] = [];
@@ -193,7 +246,7 @@ function importTerraform(input: string): Parts {
   while ((m = headerRegex.exec(input)) !== null) {
     const [, kind, first, second] = m;
     const openIdx = m.index + m[0].length - 1;
-    const { body, endIdx } = extractBraceBlock(input, openIdx);
+    const { body, endIdx } = extractBraceBlock(input, structure, openIdx);
     headerRegex.lastIndex = endIdx + 1;
     if (kind === 'resource' && second) {
       blocks.push({
@@ -216,9 +269,18 @@ function importTerraform(input: string): Parts {
     }
   }
 
-  const containers = blocks.filter((b) => b.kind === 'resource' && b.type in TF_CONTAINERS);
+  /** Network boundaries become groups: VPC/subnet resources, and network modules like `module "vpc"`. */
+  const containerInfo = (b: Block): { rank: number; color: string; label: string } | undefined => {
+    if (b.kind === 'resource') return TF_CONTAINERS[b.type];
+    const source = b.body.match(/source\s*=\s*"([^"]+)"/)?.[1] ?? '';
+    if (/(^|[-_/])(vpc|vnet|virtual[-_]network|network)([-_/]|$)/i.test(`${b.name} ${source}`.replace(/\s/g, '/'))) {
+      return { rank: 1, color: '#38BDF8', label: 'VPC module' };
+    }
+    return undefined;
+  };
+  const containers = blocks.filter((b) => containerInfo(b));
   const containerIds = new Set(containers.map((c) => c.id));
-  const rankOf = (b: Block) => TF_CONTAINERS[b.type].rank;
+  const rankOf = (b: Block) => containerInfo(b)!.rank;
 
   /** Innermost container a block references (subnet beats VPC beats resource group). */
   const innermostContainer = (b: Block, minRank = -1): Block | undefined =>
@@ -228,14 +290,28 @@ function importTerraform(input: string): Parts {
 
   for (const c of containers) {
     const parent = innermostContainer(c, rankOf(c));
+    const info = containerInfo(c)!;
     groups.push({
       id: c.id,
-      label: cleanLabel(c.name),
-      subtitle: TF_CONTAINERS[c.type].label,
-      color: TF_CONTAINERS[c.type].color,
+      label: GENERIC_TF_NAMES.has(c.name.toLowerCase()) ? info.label : cleanLabel(c.name),
+      subtitle: info.label,
+      color: info.color,
       parentId: parent?.id,
     });
   }
+
+  // `aws_lambda_function.api` and `aws_api_gateway_rest_api.api` would both read "Api":
+  // a name that repeats (or says nothing, like `this`) gets its resource type in the label.
+  const nameCounts = new Map<string, number>();
+  for (const b of blocks) {
+    if (!containerIds.has(b.id)) nameCounts.set(b.name, (nameCounts.get(b.name) ?? 0) + 1);
+  }
+  const labelFor = (b: Block): string => {
+    if (b.kind === 'module') return cleanLabel(b.name);
+    if (GENERIC_TF_NAMES.has(b.name.toLowerCase())) return tfTypeLabel(b.type);
+    if ((nameCounts.get(b.name) ?? 0) > 1) return `${cleanLabel(b.name)} ${tfTypeLabel(b.type)}`;
+    return cleanLabel(b.name);
+  };
 
   let needsDefaultGroup = false;
   for (const b of blocks) {
@@ -254,7 +330,7 @@ function importTerraform(input: string): Parts {
                 .pop() ?? b.name
             ).id
           : mapResourceType(b.type),
-      label: cleanLabel(b.name),
+      label: labelFor(b),
       subtitle: b.kind === 'module' ? `module${source ? ` · ${source}` : ''}` : b.type,
       groupId: container?.id ?? 'tf_stack',
     });
@@ -278,7 +354,9 @@ function importTerraform(input: string): Parts {
 // Bicep
 // ---------------------------------------------------------------------------
 
-function importBicep(input: string): Parts {
+function importBicep(rawInput: string): Parts {
+  const input = maskSource(rawInput, 'bicep', false);
+  const structure = maskSource(rawInput, 'bicep', true);
   const groups: DiagramGroup[] = [
     { id: 'azure_rg', label: 'Azure Resource Group', subtitle: 'Imported from .bicep', color: '#0078D4' },
   ];
@@ -294,7 +372,7 @@ function importBicep(input: string): Parts {
   while ((m = headerRegex.exec(input)) !== null) {
     const [, kind, symName, typeOrPath, loop] = m;
     const openIdx = m.index + m[0].length - 1;
-    const { body, endIdx } = extractBraceBlock(input, openIdx);
+    const { body, endIdx } = extractBraceBlock(input, structure, openIdx);
     headerRegex.lastIndex = endIdx + 1;
     bodies.set(symName, body);
     const isModule = kind === 'module';

@@ -39,7 +39,7 @@ export const BLUEPRINTS: BlueprintEntry[] = [
         { id: 'orch', icon: 'ai/agent-router', label: 'RAG Orchestrator', subtitle: 'Prompt + Rerank', groupId: 'vnet' },
         { id: 'search', icon: 'azure/cognitive-search', label: 'Azure AI Search', subtitle: 'Hybrid HNSW + BM25', groupId: 'vnet' },
         { id: 'cosmos', icon: 'azure/azure-cosmos-db', label: 'Azure Cosmos DB', subtitle: 'Chat State • 99.999%', groupId: 'vnet' },
-        { id: 'aoai', icon: 'azure/azure-openai', label: 'Azure OpenAI', subtitle: 'GPT-4o + Embeddings', groupId: 'vnet' },
+        { id: 'aoai', icon: 'azure/azure-open-ai', label: 'Azure OpenAI', subtitle: 'GPT-4o + Embeddings', groupId: 'vnet' },
       ],
       edges: [
         { id: 'e1', source: 'user', target: 'entra', label: 'OIDC', pulse: 'cyan', dashed: true },
@@ -73,9 +73,9 @@ export const BLUEPRINTS: BlueprintEntry[] = [
         { id: 'client', icon: 'generic/client-web', label: 'Web / Mobile App', subtitle: 'CloudFront Edge' },
         { id: 'apigw', icon: 'aws/api-gateway', label: 'API Gateway', subtitle: 'HTTP API + JWT', groupId: 'aws_core' },
         { id: 'fn_ingest', icon: 'aws/lambda', label: 'Order Ingest Fn', subtitle: 'Node 22 • Arm64', groupId: 'aws_core' },
-        { id: 'ddb', icon: 'aws/dynamodb', label: 'DynamoDB', subtitle: 'On-Demand + Streams', groupId: 'aws_core' },
-        { id: 'eb', icon: 'aws/eventbridge', label: 'EventBridge Bus', subtitle: 'Domain Events', groupId: 'aws_core' },
-        { id: 'sqs', icon: 'aws/sqs', label: 'Fulfillment Queue', subtitle: 'FIFO + DLQ', groupId: 'aws_core' },
+        { id: 'ddb', icon: 'aws/dynamo-db', label: 'DynamoDB', subtitle: 'On-Demand + Streams', groupId: 'aws_core' },
+        { id: 'eb', icon: 'aws/event-bridge', label: 'EventBridge Bus', subtitle: 'Domain Events', groupId: 'aws_core' },
+        { id: 'sqs', icon: 'aws/simple-queue-service', label: 'Fulfillment Queue', subtitle: 'FIFO + DLQ', groupId: 'aws_core' },
         { id: 'fn_worker', icon: 'aws/lambda', label: 'Billing Worker', subtitle: 'Idempotent Consumer', groupId: 'aws_core' },
       ],
       edges: [
@@ -258,7 +258,7 @@ export const BLUEPRINTS: BlueprintEntry[] = [
         { id: 'entra', icon: 'entra/microsoft-entra-private-access', label: 'Entra Private Access', subtitle: 'ZTNA Identity' },
         { id: 'fw', icon: 'azure/firewalls', label: 'Azure Firewall', subtitle: 'IDPS + TLS Inspect', groupId: 'hub' },
         { id: 'bastion', icon: 'azure/bastions', label: 'Azure Bastion', subtitle: 'JIT Admin Access', groupId: 'hub' },
-        { id: 'app', icon: 'azure/container-apps', label: 'Core Workloads', subtitle: 'Zero Public IP', groupId: 'spoke' },
+        { id: 'app', icon: 'azure/container-apps-environments', label: 'Core Workloads', subtitle: 'Zero Public IP', groupId: 'spoke' },
         { id: 'kv', icon: 'azure/key-vaults', label: 'Key Vault HSM', subtitle: 'Private Endpoint', groupId: 'spoke' },
       ],
       edges: [
@@ -401,9 +401,9 @@ export const BLUEPRINTS: BlueprintEntry[] = [
         { id: 'tenant', icon: 'generic/client-web', label: 'Tenant Workspaces', subtitle: 'SMB + Enterprise' },
         { id: 'auth', icon: 'aws/cognito', label: 'Tenant Identity', subtitle: 'tenant_id Claims', groupId: 'ctrl' },
         { id: 'apigw', icon: 'aws/api-gateway', label: 'Tenant Router', subtitle: 'Tier Throttling', groupId: 'ctrl' },
-        { id: 'pool_app', icon: 'aws/ecs', label: 'Pooled Compute', subtitle: 'Shared Fargate' },
+        { id: 'pool_app', icon: 'aws/elastic-container-service', label: 'Pooled Compute', subtitle: 'Shared Fargate' },
         { id: 'pool_db', icon: 'generic/postgres', label: 'Pooled Postgres', subtitle: 'Row-Level Security' },
-        { id: 'silo_app', icon: 'aws/ecs', label: 'Enterprise Compute', subtitle: 'Isolated VPC', groupId: 'silo' },
+        { id: 'silo_app', icon: 'aws/elastic-container-service', label: 'Enterprise Compute', subtitle: 'Isolated VPC', groupId: 'silo' },
         { id: 'silo_db', icon: 'aws/aurora', label: 'Dedicated Aurora', subtitle: 'Per-Tenant KMS', groupId: 'silo' },
       ],
       edges: [
@@ -438,7 +438,7 @@ export const BLUEPRINTS: BlueprintEntry[] = [
       nodes: [
         { id: 'dc', icon: 'generic/on-prem-dc', label: 'Legacy Monolith', subtitle: 'VMware / Bare Metal', groupId: 'onprem' },
         { id: 'legacy_db', icon: 'generic/postgres', label: 'On-Prem RDBMS', subtitle: 'CDC Source', groupId: 'onprem' },
-        { id: 'er', icon: 'azure/expressroute-circuits', label: 'ExpressRoute', subtitle: '10Gbps BGP Peering' },
+        { id: 'er', icon: 'azure/express-route-circuits', label: 'ExpressRoute', subtitle: '10Gbps BGP Peering' },
         { id: 'apim', icon: 'azure/api-management-services', label: 'Strangler Gateway', subtitle: 'Canary Cutover', groupId: 'cloud' },
         { id: 'aks', icon: 'azure/kubernetes-services', label: 'Cloud Microservices', subtitle: 'Target Compute', groupId: 'cloud' },
         { id: 'az_sql', icon: 'azure/sql-database', label: 'Azure SQL MI', subtitle: 'Synced Replica', groupId: 'cloud' },
@@ -508,7 +508,7 @@ export const BLUEPRINTS: BlueprintEntry[] = [
       nodes: [
         { id: 'stripe', icon: 'generic/stripe', label: 'Stripe Billing', subtitle: 'Payment Events' },
         { id: 'hook', icon: 'generic/webhook', label: 'Webhook Ingress', subtitle: 'HMAC-SHA256 Verify', groupId: 'ledger_vpc' },
-        { id: 'sqs', icon: 'aws/sqs', label: 'Event Queue', subtitle: 'Deduplication ID', groupId: 'ledger_vpc' },
+        { id: 'sqs', icon: 'aws/simple-queue-service', label: 'Event Queue', subtitle: 'Deduplication ID', groupId: 'ledger_vpc' },
         { id: 'worker', icon: 'aws/lambda', label: 'Ledger Processor', subtitle: 'Idempotent Tx', groupId: 'ledger_vpc' },
         { id: 'pg', icon: 'generic/postgres', label: 'Double-Entry Ledger', subtitle: 'Serializable ACID', groupId: 'ledger_vpc' },
         { id: 's3', icon: 'aws/simple-storage-service', label: 'Audit Archive', subtitle: 'WORM Compliance' },
@@ -578,7 +578,7 @@ export const BLUEPRINTS: BlueprintEntry[] = [
       ],
       nodes: [
         { id: 'sensors', icon: 'generic/iot-device', label: 'Edge IoT Fleet', subtitle: 'MQTT / X.509 mTLS' },
-        { id: 'iothub', icon: 'azure/iot-hub', label: 'Azure IoT Hub', subtitle: 'Bidirectional Broker', groupId: 'iot_cloud' },
+        { id: 'iothub', icon: 'azure/io-t-hub', label: 'Azure IoT Hub', subtitle: 'Bidirectional Broker', groupId: 'iot_cloud' },
         { id: 'eh', icon: 'azure/event-hubs', label: 'Event Hubs', subtitle: 'High-Throughput Stream', groupId: 'iot_cloud' },
         { id: 'twins', icon: 'azure/digital-twins', label: 'Digital Twins', subtitle: 'Live Asset Graph', groupId: 'iot_cloud' },
         { id: 'cosmos', icon: 'azure/azure-cosmos-db', label: 'Time-Series Store', subtitle: 'Hot Telemetry', groupId: 'iot_cloud' },
@@ -617,7 +617,7 @@ export const BLUEPRINTS: BlueprintEntry[] = [
         { id: 'guard', icon: 'ai/guardrails', label: 'PHI Redaction', subtitle: 'Tokenize + Audit', groupId: 'enclave' },
         { id: 'bedrock', icon: 'aws/bedrock', label: 'Private Bedrock', subtitle: 'Zero Data Retention', groupId: 'enclave' },
         { id: 'kms', icon: 'aws/secrets-manager', label: 'HSM Token Vault', subtitle: 'CMK Encrypted', groupId: 'enclave' },
-        { id: 'audit', icon: 'aws/cloudwatch', label: 'Immutable Audit', subtitle: '7-Yr Retention', groupId: 'enclave' },
+        { id: 'audit', icon: 'aws/cloud-watch', label: 'Immutable Audit', subtitle: '7-Yr Retention', groupId: 'enclave' },
       ],
       edges: [
         { id: 'e1', source: 'ehr', target: 'plink', label: 'mTLS', pulse: 'cyan' },
@@ -787,11 +787,11 @@ export const BLUEPRINTS: BlueprintEntry[] = [
       ],
       nodes: [
         { id: 'dns', icon: 'aws/route-53', label: 'Route 53 DNS', subtitle: 'DNSSEC + Health' },
-        { id: 'cf', icon: 'aws/cloudfront', label: 'CloudFront + WAF', subtitle: 'Bot & Rate Rules' },
+        { id: 'cf', icon: 'aws/cloud-front', label: 'CloudFront + WAF', subtitle: 'Bot & Rate Rules' },
         { id: 'alb', icon: 'aws/elastic-load-balancing', label: 'Internal ALB', subtitle: 'mTLS Termination', groupId: 'aws_vpc' },
-        { id: 'eks', icon: 'aws/eks', label: 'Amazon EKS', subtitle: 'IRSA Workloads', groupId: 'aws_vpc' },
+        { id: 'eks', icon: 'aws/elastic-kubernetes-service', label: 'Amazon EKS', subtitle: 'IRSA Workloads', groupId: 'aws_vpc' },
         { id: 'rds', icon: 'aws/aurora', label: 'Aurora Multi-AZ', subtitle: 'Encrypted KMS', groupId: 'aws_vpc' },
-        { id: 'cw', icon: 'aws/cloudwatch', label: 'CloudWatch SIEM', subtitle: 'Flow + WAF Logs' },
+        { id: 'cw', icon: 'aws/cloud-watch', label: 'CloudWatch SIEM', subtitle: 'Flow + WAF Logs' },
       ],
       edges: [
         { id: 'e1', source: 'dns', target: 'cf', label: 'Anycast', pulse: 'cyan' },

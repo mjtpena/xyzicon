@@ -10,6 +10,9 @@ XYZICON_LICENSE_KID = "v1"
 SUPPORT_EMAIL = "support@xyzicon.com"
 # Comma-separated origins allowed to call POST /resend (defaults to APP_BASE_URL).
 # ALLOWED_ORIGINS = "https://xyzicon.com,http://localhost:4321"
+# Only mint keys for checkouts from these Stripe Payment Links (Stripe → Payment Links → the link's plink_... id).
+# Without it, every checkout on the Stripe account mints a Pro key.
+# STRIPE_PAYMENT_LINK_IDS = "plink_..."
 
 # Required secrets (configure via `wrangler secret put <NAME>`):
 # - XYZICON_LICENSE_PRIVATE_KEY
@@ -19,7 +22,7 @@ SUPPORT_EMAIL = "support@xyzicon.com"
 #
 # Webhook events to enable at the provider:
 # - Lemon Squeezy: order_created, order_refunded
-# - Stripe:        checkout.session.completed, charge.refunded
+# - Stripe:        checkout.session.completed, checkout.session.async_payment_succeeded, charge.refunded
 
 # KV namespace for idempotency, license records (lost-key recovery) and the refund revocation list.
 # Create it once and paste the id below:

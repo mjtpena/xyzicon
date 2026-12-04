@@ -99,30 +99,77 @@ export function refitGroups(graph: DiagramGraph): DiagramGraph {
   return changed ? { ...graph, groups } : graph;
 }
 
+const CELL_W = NODE_WIDTH + NODE_GAP;
+const CELL_H = NODE_HEIGHT + NODE_GAP;
+
+function overlapsAny(r: Rect, others: Rect[], margin = 12): boolean {
+  return others.some(
+    (o) =>
+      r.x < o.x + o.width + margin &&
+      r.x + r.width + margin > o.x &&
+      r.y < o.y + o.height + margin &&
+      r.y + r.height + margin > o.y
+  );
+}
+
+function groupRect(g: DiagramGroup): Rect | null {
+  return typeof g.x === 'number' && typeof g.y === 'number'
+    ? { x: g.x, y: g.y, width: g.width ?? 320, height: g.height ?? 220 }
+    : null;
+}
+
 /**
- * Picks a free position for a new node without disturbing existing manual positions:
- * to the right of the target group's members, or to the right of the whole diagram.
+ * Picks a free position for a new node without disturbing existing manual positions.
+ * - `near` (usually the selected node): the closest free cell around it, so the new node lands
+ *   where the person is looking.
+ * - a group with members: the next free cell of a compact grid over the members (no endless row).
+ * - otherwise: the next free cell of a compact grid over the diagram, clear of every group.
  */
-export function findFreePosition(graph: DiagramGraph, groupId?: string): { x: number; y: number } {
-  const members = groupId ? graph.nodes.filter((n) => n.groupId === groupId) : [];
-  if (groupId && members.length > 0) {
-    const box = union(members.map(nodeRect))!;
-    return { x: Math.round(box.x + box.width + NODE_GAP), y: Math.round(box.y) };
+export function findFreePosition(
+  graph: DiagramGraph,
+  groupId?: string,
+  near?: { x: number; y: number; width?: number; height?: number }
+): { x: number; y: number } {
+  const nodeRects = graph.nodes.map(nodeRect);
+  // An ungrouped node must not land inside a group's box (it would look like a member).
+  const blockers = groupId
+    ? nodeRects
+    : [...nodeRects, ...graph.groups.map(groupRect).filter((r): r is Rect => r !== null)];
+  const free = (x: number, y: number) => !overlapsAny({ x, y, width: NODE_WIDTH, height: NODE_HEIGHT }, blockers);
+
+  if (near) {
+    const rings: Array<[number, number]> = [
+      [1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1],
+      [2, 0], [0, 2], [2, 1], [1, 2], [-2, 0], [0, -2], [2, 2], [-2, 2],
+    ];
+    for (const [dx, dy] of rings) {
+      const x = Math.round(near.x + dx * CELL_W);
+      const y = Math.round(near.y + dy * CELL_H);
+      if (free(x, y)) return { x, y };
+    }
   }
-  if (groupId) {
+
+  const members = groupId ? graph.nodes.filter((n) => n.groupId === groupId) : [];
+  if (groupId && members.length === 0) {
     const g = graph.groups.find((gr) => gr.id === groupId);
     if (g && typeof g.x === 'number' && typeof g.y === 'number') {
       return { x: g.x + GROUP_PAD_SIDE, y: g.y + GROUP_PAD_TOP };
     }
   }
-  const all = union([
-    ...graph.nodes.map(nodeRect),
-    ...graph.groups
-      .filter((g) => typeof g.x === 'number' && typeof g.y === 'number')
-      .map((g) => ({ x: g.x!, y: g.y!, width: g.width ?? 320, height: g.height ?? 220 })),
-  ]);
-  if (!all) return { x: 48, y: 48 };
-  return { x: Math.round(all.x + all.width + NODE_GAP + (groupId ? GROUP_PAD_SIDE : 0)), y: Math.round(all.y + (groupId ? GROUP_PAD_TOP : 0)) };
+
+  const scope = groupId ? members.map(nodeRect) : blockers;
+  const box = union(scope);
+  if (!box) return { x: 48, y: 48 };
+  const count = groupId ? members.length : graph.nodes.length;
+  const cols = Math.max(3, Math.ceil(Math.sqrt(count + 1)) + (groupId ? 0 : 1));
+  const originX = Math.round(box.x);
+  const originY = Math.round(box.y);
+  for (let i = 0; i < (count + cols) * 4; i++) {
+    const x = originX + (i % cols) * CELL_W;
+    const y = originY + Math.floor(i / cols) * CELL_H;
+    if (free(x, y)) return { x, y };
+  }
+  return { x: Math.round(box.x + box.width + NODE_GAP), y: Math.round(box.y) };
 }
 
 /** Simple deterministic grid used when ELK fails, so the diagram is still usable. */

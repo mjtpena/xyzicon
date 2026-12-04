@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import LZString from 'lz-string';
 import { parseXyzDsl, serializeXyzDsl } from '../dsl/parser.ts';
-import { importIacToDiagram } from '../dsl/iac-importer.ts';
+import { importIacToDiagram, RESOURCE_TO_ICON } from '../dsl/iac-importer.ts';
+import { resolveIconMatch, searchIcons } from '../catalog/index.ts';
+import { BLUEPRINTS } from '../../data/blueprints/index.ts';
+import { pushRecent, readAutosave, readRecent, writeAutosave, MAX_RECENT } from '../studio/recent.ts';
 import { computeElkLayout } from '../layout/elk.ts';
 import {
   encodeDiagramToHash,
@@ -362,7 +365,7 @@ test('sanitizeDiagramGraph validates opened files and autosaves', async () => {
   assert.ok(safe);
   assert.equal(safe!.theme, 'executive-dark');
   assert.equal(safe!.nodes[0].groupId, undefined);
-  assert.equal(safe!.nodes[0].icon, 'generic/compute');
+  assert.equal(safe!.nodes[0].icon, 'generic/client-web');
   assert.equal(safe!.edges[0].pulse, 'cyan');
 });
 
@@ -544,4 +547,119 @@ test('PNG export size follows the diagram aspect ratio; Excalidraw labels bind t
   const arrow = ex.elements.find((e: any) => e.id === `edge_${labelled.id}`);
   assert.equal(label.containerId, arrow.id);
   assert.ok(arrow.boundElements.some((b: any) => b.id === label.id && b.type === 'text'));
+});
+
+test('every importer and blueprint icon is an exact catalog id (no silent lookalike fallback)', () => {
+  const bad: string[] = [];
+  for (const [resource, icon] of Object.entries(RESOURCE_TO_ICON)) {
+    if (resolveIconMatch(icon).match !== 'exact') bad.push(`importer ${resource} -> ${icon}`);
+  }
+  for (const bp of BLUEPRINTS) {
+    for (const node of bp.graph.nodes) {
+      if (resolveIconMatch(node.icon).match !== 'exact') bad.push(`blueprint ${bp.slug}: ${node.icon}`);
+    }
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('common shorthand ids and searches find the main service icon', () => {
+  const expect: Record<string, string> = {
+    'aws/sqs': 'aws/simple-queue-service',
+    'aws/sns': 'aws/simple-notification-service',
+    'aws/dynamodb': 'aws/dynamo-db',
+    'aws/cloudfront': 'aws/cloud-front',
+    'aws/eventbridge': 'aws/event-bridge',
+    'aws/ecs': 'aws/elastic-container-service',
+    'aws/eks': 'aws/elastic-kubernetes-service',
+    'aws/vpc': 'aws/virtual-private-cloud',
+    'azure/azure-openai': 'azure/azure-open-ai',
+    'azure/service-bus': 'azure/azure-service-bus',
+  };
+  for (const [raw, id] of Object.entries(expect)) {
+    const hit = resolveIconMatch(raw);
+    assert.equal(hit.entry.id, id, raw);
+    assert.equal(hit.match, 'alias', raw);
+  }
+  const top: Record<string, string> = {
+    sqs: 'aws/simple-queue-service',
+    sns: 'aws/simple-notification-service',
+    cloudfront: 'aws/cloud-front',
+    cloudwatch: 'aws/cloud-watch',
+    dynamodb: 'aws/dynamo-db',
+    eks: 'aws/elastic-kubernetes-service',
+    s3: 'aws/simple-storage-service',
+  };
+  for (const [q, id] of Object.entries(top)) {
+    assert.equal(searchIcons(q, { limit: 1 })[0]?.id, id, `search "${q}"`);
+  }
+});
+
+test('Terraform import survives apostrophes in comments, heredocs and commented-out blocks', () => {
+  const tf = [
+    "# Lambda's role: don't forget the policy",
+    'module "vpc" {',
+    '  source = "terraform-aws-modules/vpc/aws"',
+    '}',
+    'resource "aws_iam_role" "api" {',
+    '  assume_role_policy = <<POLICY',
+    '{ "Statement": [ { "Effect": "Allow" } ] }',
+    'POLICY',
+    '}',
+    '// resource "aws_s3_bucket" "commented_out" { }',
+    'resource "aws_lambda_function" "api" {',
+    '  role = aws_iam_role.api.arn',
+    '  vpc_config { subnet_ids = module.vpc.private_subnets }',
+    '}',
+    'resource "aws_sqs_queue" "jobs" {',
+    '  name = "jobs" # it\'s a queue',
+    '}',
+  ].join('\n');
+  const { graph } = importIacToDiagram(tf, 'terraform');
+  const ids = graph.nodes.map((n) => n.id).sort();
+  assert.deepEqual(ids, ['aws_iam_role_api', 'aws_lambda_function_api', 'aws_sqs_queue_jobs']);
+  const labels = graph.nodes.map((n) => n.label);
+  assert.equal(new Set(labels).size, labels.length, `labels must be distinct: ${labels.join(', ')}`);
+  assert.ok(graph.groups.some((g) => g.id === 'module_vpc'), 'network module becomes a group');
+  assert.equal(graph.nodes.find((n) => n.id === 'aws_lambda_function_api')?.groupId, 'module_vpc');
+  assert.equal(graph.nodes.find((n) => n.id === 'aws_sqs_queue_jobs')?.icon, 'aws/simple-queue-service');
+  assert.ok(graph.edges.every((e) => e.source !== e.target));
+});
+
+test('DSL keeps an explicitly empty node label through serialize and parse', () => {
+  const graph: DiagramGraph = {
+    ...DEFAULT_DIAGRAM,
+    nodes: DEFAULT_DIAGRAM.nodes.map((n, i) => (i === 0 ? { ...n, label: '' } : n)),
+  };
+  const { graph: parsed, errors } = parseXyzDsl(serializeXyzDsl(graph));
+  assert.deepEqual(errors, []);
+  assert.equal(parsed.nodes.length, graph.nodes.length);
+  const cleared = parsed.nodes.find((n) => n.id === graph.nodes[0].id);
+  assert.equal(cleared?.label, '');
+  assert.equal(cleared?.icon, graph.nodes[0].icon);
+});
+
+test('autosave keeps a diagram another tab saved, and recent history dedupes and caps', () => {
+  const mem = new Map<string, string>();
+  const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+  const a: DiagramGraph = { ...DEFAULT_DIAGRAM, title: 'Tab A work' };
+  const b: DiagramGraph = { ...DEFAULT_DIAGRAM, title: 'Tab B work' };
+
+  let lastA = writeAutosave(store, a, 0, 1000);
+  const lastB = writeAutosave(store, b, 0, 2000); // tab B never wrote before: A's save is newer → kept
+  assert.equal(readAutosave(store)?.graph.title, 'Tab B work');
+  assert.deepEqual(readRecent(store).map((r) => r.graph.title), ['Tab A work']);
+
+  // Tab A (stale) saves again: B's newer save goes to recent instead of vanishing.
+  lastA = writeAutosave(store, a, lastA, 3000);
+  assert.deepEqual(readRecent(store).map((r) => r.graph.title), ['Tab B work', 'Tab A work']);
+  assert.ok(lastB < lastA);
+
+  // Same diagram again is not duplicated; the list is capped.
+  pushRecent(store, { savedAt: 4000, graph: b });
+  assert.equal(readRecent(store).filter((r) => r.graph.title === 'Tab B work').length, 1);
+  for (let i = 0; i < MAX_RECENT + 3; i++) pushRecent(store, { savedAt: 5000 + i, graph: { ...a, title: `D${i}` } });
+  assert.equal(readRecent(store).length, MAX_RECENT);
+  // Empty diagrams are not kept.
+  pushRecent(store, { savedAt: 9999, graph: { ...a, title: 'empty', nodes: [], edges: [], groups: [] } });
+  assert.ok(!readRecent(store).some((r) => r.graph.title === 'empty'));
 });

@@ -24,6 +24,7 @@
  *  - ALLOWED_ORIGINS              (Comma-separated origins allowed to call /resend; defaults to APP_BASE_URL)
  *  - XYZICON_LICENSE_KID          (Key ID for rotation, defaults to "v1")
  *  - LEMONSQUEEZY_PRODUCT_ID      (Optional: restrict minting to a specific Lemon Squeezy product ID)
+ *  - STRIPE_PAYMENT_LINK_IDS      (Optional, comma-separated `plink_...` ids: only checkouts from these links mint keys)
  *  - ALLOW_TEST_MODE              (Set "true" only in staging to accept Lemon Squeezy test_mode orders)
  */
 
@@ -47,6 +48,7 @@ export interface Env {
   LEMONSQUEEZY_WEBHOOK_SECRET?: string;
   LEMONSQUEEZY_PRODUCT_ID?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PAYMENT_LINK_IDS?: string;
   ALLOW_TEST_MODE?: string;
   LICENSE_KV?: KVNamespaceLike;
 }
@@ -60,6 +62,11 @@ export interface LicenseRecord {
   fingerprints: string[];
   /** Order reference (`ls:<orderId>` / `stripe:<paymentIntent>`) → status. */
   orders: Record<string, 'active' | 'refunded'>;
+  /**
+   * Order reference → ISO time the license email was accepted by Resend. An active order without an
+   * entry here was paid but not yet delivered (the provider retries; `/resend` also works for it).
+   */
+  delivered?: Record<string, string>;
   updatedAt: string;
 }
 
@@ -198,6 +205,16 @@ function orderIndexKey(orderRef: string): string {
   return `ord:${orderRef}`;
 }
 
+async function unrevokeFingerprints(env: Env, fingerprints: string[]): Promise<void> {
+  const list = await kvGetJson<RevocationList>(env, REVOKED_KEY);
+  if (!list || !fingerprints.some((fp) => list.fingerprints.includes(fp))) return;
+  const drop = new Set(fingerprints);
+  await kvPutJson(env, REVOKED_KEY, {
+    fingerprints: list.fingerprints.filter((fp) => !drop.has(fp)),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 async function revokeFingerprints(env: Env, fingerprints: string[]): Promise<void> {
   const list = (await kvGetJson<RevocationList>(env, REVOKED_KEY)) ?? { fingerprints: [], updatedAt: '' };
   const set = new Set(list.fingerprints);
@@ -306,42 +323,59 @@ async function handlePaidOrder(env: Env, orderRef: string, eventKey: string, raw
     return json({ ok: true, duplicate: true });
   }
   const existing = await kvGetJson<LicenseRecord>(env, licenseRecordKey(email));
-  if (existing?.orders[orderRef]) {
+  // Records written before `delivered` existed were only ever saved after a successful send.
+  if (existing?.orders[orderRef] === 'active' && (!existing.delivered || existing.delivered[orderRef])) {
     processedInMemory.add(eventKey);
     return json({ ok: true, duplicate: true });
   }
+  if (existing?.orders[orderRef] === 'refunded') {
+    // A late retry of a purchase that has since been refunded: never re-issue.
+    await markEventProcessed(env, eventKey);
+    return json({ ok: true, ignored: 'refunded' });
+  }
+
+  const kid = env.XYZICON_LICENSE_KID || 'v1';
+  const issuedAt = new Date().toISOString().slice(0, 10);
+  let licenseKey: string;
+  try {
+    licenseKey = await mintEd25519License(email, env.XYZICON_LICENSE_PRIVATE_KEY, kid, issuedAt);
+  } catch (err) {
+    console.error(`License minting failed for order ${orderRef}:`, err);
+    return new Response('License minting failed', { status: 500 });
+  }
+
+  // Record the paid order BEFORE emailing, so a purchase is never lost when delivery fails:
+  // the provider retries the webhook, `/resend` can deliver it, and refunds can still revoke it.
+  let record: LicenseRecord | null = null;
+  if (env.LICENSE_KV) {
+    const fp = await sha256Hex(licenseKey);
+    record = existing ?? { email, issuedAt, kid, fingerprints: [], orders: {}, delivered: {}, updatedAt: '' };
+    record.delivered ??= {};
+    record.issuedAt = issuedAt;
+    record.kid = kid;
+    if (!record.fingerprints.includes(fp)) record.fingerprints.push(fp);
+    record.orders[orderRef] = 'active';
+    record.updatedAt = new Date().toISOString();
+    await kvPutJson(env, licenseRecordKey(email), record);
+    await env.LICENSE_KV.put(orderIndexKey(orderRef), email);
+    // Same email + same day re-derives the same key, which may be on the list from an earlier refund.
+    await unrevokeFingerprints(env, [fp]);
+  }
 
   try {
-    const kid = env.XYZICON_LICENSE_KID || 'v1';
-    const issuedAt = new Date().toISOString().slice(0, 10);
-    const licenseKey = await mintEd25519License(email, env.XYZICON_LICENSE_PRIVATE_KEY, kid, issuedAt);
     await sendLicenseEmail(env, email, licenseKey);
-
-    // Persist only after successful delivery so a failed send is retried by the payment provider.
-    if (env.LICENSE_KV) {
-      const fp = await sha256Hex(licenseKey);
-      const record: LicenseRecord = existing ?? {
-        email,
-        issuedAt,
-        kid,
-        fingerprints: [],
-        orders: {},
-        updatedAt: '',
-      };
-      record.issuedAt = issuedAt;
-      record.kid = kid;
-      if (!record.fingerprints.includes(fp)) record.fingerprints.push(fp);
-      record.orders[orderRef] = 'active';
-      record.updatedAt = new Date().toISOString();
-      await kvPutJson(env, licenseRecordKey(email), record);
-      await env.LICENSE_KV.put(orderIndexKey(orderRef), email);
-    }
-    await markEventProcessed(env, eventKey);
-    return json({ ok: true });
   } catch (err) {
-    console.error('License minting or delivery failed:', err);
+    console.error(`License delivery FAILED for order ${orderRef} (${email}); recorded as undelivered:`, err);
     return new Response('License delivery failed', { status: 502 });
   }
+
+  if (record) {
+    record.delivered![orderRef] = new Date().toISOString();
+    record.updatedAt = new Date().toISOString();
+    await kvPutJson(env, licenseRecordKey(email), record);
+  }
+  await markEventProcessed(env, eventKey);
+  return json({ ok: true });
 }
 
 async function handleRefund(env: Env, orderRef: string, eventKey: string, fallbackEmail: unknown): Promise<Response> {
@@ -538,11 +572,20 @@ async function handleWebhook(request: Request, env: Env, provider: 'lemonsqueezy
     return handleRefund(env, `stripe:${obj.payment_intent}`, eventKey, obj.billing_details?.email ?? obj.receipt_email);
   }
 
-  if (body.type !== 'checkout.session.completed') {
+  if (body.type !== 'checkout.session.completed' && body.type !== 'checkout.session.async_payment_succeeded') {
     return new Response('Ignored event', { status: 200 });
   }
-  if (obj.payment_status !== 'paid') {
-    return new Response('Ignored unpaid session', { status: 200 });
+  const allowedLinks = (env.STRIPE_PAYMENT_LINK_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (allowedLinks.length > 0 && !allowedLinks.includes(String(obj.payment_link ?? ''))) {
+    return new Response('Ignored checkout for another product', { status: 200 });
+  }
+  // `paid`: card and other instant methods. `no_payment_required`: 100%-off promotion codes.
+  // Delayed methods (bank debits) complete as `unpaid`, then send `async_payment_succeeded`.
+  if (obj.payment_status !== 'paid' && obj.payment_status !== 'no_payment_required') {
+    return new Response('Ignored unpaid session (awaiting async payment)', { status: 200 });
   }
   const email = obj.customer_details?.email ?? obj.customer_email;
   if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
