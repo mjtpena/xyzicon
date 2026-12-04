@@ -75,6 +75,8 @@ export interface DiagramCanvasHandle {
   zoomIn: () => void;
   zoomOut: () => void;
   fit: () => void;
+  /** Pans (without zooming) just enough to bring a node fully into view; no-op if it already is. */
+  revealNode: (id: string) => void;
 }
 
 interface DiagramCanvasProps {
@@ -293,14 +295,42 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle, DiagramCanvasProps>
     });
   }, [measure]);
 
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const revealNode = useCallback(
+    (id: string) => {
+      const g = graphRef.current;
+      const node = g.nodes.find((n) => n.id === id);
+      if (!node) return;
+      const b = computeContentBounds({ ...g, groups: [], edges: [], nodes: [node] });
+      const size = measure();
+      const margin = 24;
+      setCamera((c) => {
+        const viewW = size.w / c.zoom;
+        const viewH = size.h / c.zoom;
+        const pad = margin / c.zoom;
+        let { x, y } = c;
+        if (b.minX - pad < x) x = b.minX - pad;
+        else if (b.minX + b.width + pad > x + viewW) x = Math.min(b.minX - pad, b.minX + b.width + pad - viewW);
+        if (b.minY - pad < y) y = b.minY - pad;
+        else if (b.minY + b.height + pad > y + viewH) y = Math.min(b.minY - pad, b.minY + b.height + pad - viewH);
+        if (x === c.x && y === c.y) return c;
+        userMovedRef.current = true;
+        return { ...c, x, y };
+      });
+    },
+    [measure]
+  );
+
   useImperativeHandle(
     ref,
     () => ({
       zoomIn: () => zoomBy(ZOOM_STEP),
       zoomOut: () => zoomBy(1 / ZOOM_STEP),
       fit,
+      revealNode,
     }),
-    [fit, zoomBy]
+    [fit, zoomBy, revealNode]
   );
 
   // Track the viewport size. The first real measurement fits the diagram; after that, canvases

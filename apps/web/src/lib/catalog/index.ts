@@ -67,7 +67,7 @@ function getSearchIndex(): MiniSearch<IconEntry> {
   if (!searchIndex) {
     searchIndex = new MiniSearch<IconEntry>({
       fields: ['name', 'slug', 'aliases', 'tags', 'category', 'vendor'],
-      storeFields: ['id', 'vendor'],
+      storeFields: ['id', 'vendor', 'core'],
       extractField: (doc, fieldName) => {
         const val = doc[fieldName as keyof IconEntry];
         if (Array.isArray(val)) return val.join(' ');
@@ -77,6 +77,8 @@ function getSearchIndex(): MiniSearch<IconEntry> {
         boost: { name: 3, aliases: 4, slug: 2.5, tags: 1.5, category: 1 },
         fuzzy: 0.2,
         prefix: true,
+        // Main service icons (S3, DynamoDB, SQS…) outrank their many resource sub-icons.
+        boostDocument: (_id, _term, stored) => (stored?.core ? 2 : 1),
       },
     });
     searchIndex.addAll(ICON_CATALOG);
@@ -102,7 +104,11 @@ export function searchIcons(
   });
 
   const results: IconEntry[] = [];
+  // A query that is exactly an alias (`sqs`, `dynamodb`, `cloudfront`) always lists that icon first.
+  const aliasHit = byAlias.get(trimmed.toLowerCase().replace(/\s+/g, '-'));
+  if (aliasHit && (!vendor || aliasHit.vendor === vendor)) results.push(aliasHit);
   for (const hit of raw) {
+    if (aliasHit && hit.id === aliasHit.id) continue;
     const entry = byId.get(hit.id);
     if (entry) results.push(entry);
     if (results.length >= limit) break;

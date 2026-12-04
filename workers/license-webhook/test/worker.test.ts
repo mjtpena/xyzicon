@@ -233,3 +233,115 @@ test('without KV, minting still works and refunds are reported as not revoked', 
   const refund = await worker.fetch(await lsRequest(lsOrder('6001', 'nokv@buyer.com', 'order_refunded', { refunded: true })), env);
   assert.equal((await refund.json()).reason, 'kv_not_configured');
 });
+
+function stripeSession(eventId: string, type: string, object: Record<string, unknown>) {
+  return { id: eventId, type, data: { object } };
+}
+
+test('Stripe delayed payment: unpaid completion is ignored, async_payment_succeeded mints once', async () => {
+  const env = makeEnv();
+  const session = { id: 'cs_async', payment_intent: 'pi_async', customer_details: { email: 'bank@buyer.com' } };
+  const pending = await worker.fetch(
+    await stripeRequest(stripeSession('evt_a1', 'checkout.session.completed', { ...session, payment_status: 'unpaid' })),
+    env
+  );
+  assert.equal(pending.status, 200);
+  assert.equal(sentEmails.length, 0);
+  const paid = await worker.fetch(
+    await stripeRequest(stripeSession('evt_a2', 'checkout.session.async_payment_succeeded', { ...session, payment_status: 'paid' })),
+    env
+  );
+  assert.equal(paid.status, 200);
+  assert.deepEqual(sentEmails.map((e) => e.to), ['bank@buyer.com']);
+});
+
+test('Stripe 100%-off checkout (no_payment_required) mints a key', async () => {
+  const env = makeEnv();
+  const res = await worker.fetch(
+    await stripeRequest(
+      stripeSession('evt_free', 'checkout.session.completed', {
+        id: 'cs_free',
+        payment_intent: null,
+        payment_status: 'no_payment_required',
+        customer_details: { email: 'promo@buyer.com' },
+      })
+    ),
+    env
+  );
+  assert.equal(res.status, 200);
+  assert.equal(sentEmails.length, 1);
+  assert.ok(await env.LICENSE_KV!.get('ord:stripe:cs_free'));
+});
+
+test('STRIPE_PAYMENT_LINK_IDS ignores checkouts from other products', async () => {
+  const env = { ...makeEnv(), STRIPE_PAYMENT_LINK_IDS: 'plink_pro' };
+  const other = await worker.fetch(
+    await stripeRequest(
+      stripeSession('evt_o', 'checkout.session.completed', {
+        id: 'cs_o', payment_intent: 'pi_o', payment_status: 'paid', payment_link: 'plink_other', customer_details: { email: 'o@buyer.com' },
+      })
+    ),
+    env
+  );
+  assert.equal(await other.text(), 'Ignored checkout for another product');
+  const pro = await worker.fetch(
+    await stripeRequest(
+      stripeSession('evt_p', 'checkout.session.completed', {
+        id: 'cs_p', payment_intent: 'pi_p', payment_status: 'paid', payment_link: 'plink_pro', customer_details: { email: 'p@buyer.com' },
+      })
+    ),
+    env
+  );
+  assert.equal(pro.status, 200);
+  assert.deepEqual(sentEmails.map((e) => e.to), ['p@buyer.com']);
+});
+
+test('failed email delivery still records the order; the provider retry delivers it', async () => {
+  const env = makeEnv();
+  const okFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('domain not verified', { status: 403 })) as typeof fetch;
+  const failed = await worker.fetch(await lsRequest(lsOrder('7001', 'late@buyer.com')), env);
+  assert.equal(failed.status, 502);
+  const rec = JSON.parse((await env.LICENSE_KV!.get('lic:late@buyer.com'))!) as LicenseRecord;
+  assert.equal(rec.orders['ls:7001'], 'active');
+  assert.equal(rec.delivered?.['ls:7001'], undefined);
+
+  globalThis.fetch = okFetch;
+  __resetMemoryForTests();
+  const retry = await worker.fetch(await lsRequest(lsOrder('7001', 'late@buyer.com')), env);
+  assert.equal(retry.status, 200);
+  assert.equal(sentEmails.length, 1);
+  const after = JSON.parse((await env.LICENSE_KV!.get('lic:late@buyer.com'))!) as LicenseRecord;
+  assert.ok(after.delivered?.['ls:7001']);
+
+  // A further replay is now a duplicate.
+  __resetMemoryForTests();
+  const replay = await worker.fetch(await lsRequest(lsOrder('7001', 'late@buyer.com')), env);
+  assert.deepEqual(await replay.json(), { ok: true, duplicate: true });
+});
+
+test('refund then same-day rebuy removes the re-derived key from the revocation list', async () => {
+  const env = makeEnv();
+  await worker.fetch(await lsRequest(lsOrder('8001', 'again@buyer.com')), env);
+  const key = lastKeyFromEmail();
+  await worker.fetch(await lsRequest(lsOrder('8001', 'again@buyer.com', 'order_refunded', { refunded: true })), env);
+  let list = await (await worker.fetch(new Request('https://worker.test/revocations'), env)).json();
+  assert.ok(list.fingerprints.includes(await sha256Hex(key)));
+
+  await worker.fetch(await lsRequest(lsOrder('8002', 'again@buyer.com')), env);
+  assert.equal(lastKeyFromEmail(), key);
+  list = await (await worker.fetch(new Request('https://worker.test/revocations'), env)).json();
+  assert.ok(!list.fingerprints.includes(await sha256Hex(key)));
+});
+
+test('a late retry of a refunded order does not re-issue the key', async () => {
+  const env = makeEnv();
+  await worker.fetch(await lsRequest(lsOrder('9001', 'r@buyer.com')), env);
+  await worker.fetch(await lsRequest(lsOrder('9001', 'r@buyer.com', 'order_refunded', { refunded: true })), env);
+  __resetMemoryForTests();
+  await env.LICENSE_KV!.put('evt:ls:order_created:9001', ''); // simulate the dedupe entry having expired
+  const before = sentEmails.length;
+  const res = await worker.fetch(await lsRequest(lsOrder('9001', 'r@buyer.com')), env);
+  assert.equal(res.status, 200);
+  assert.equal(sentEmails.length, before);
+});

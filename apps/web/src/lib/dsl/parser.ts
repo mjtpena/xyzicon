@@ -117,7 +117,7 @@ export function parseXyzDsl(source: string): ParseResult {
 
     // Group declaration: group id "Label" | "Subtitle" [color: #38BDF8] {
     const groupMatch = raw.match(
-      /^group\s+([a-zA-Z0-9_-]+)\s+"((?:\\.|[^"\\])+)"(?:\s+\|\s+"((?:\\.|[^"\\])+)")?(?:\s+\[([^\]]+)\])?\s*\{$/
+      /^group\s+([a-zA-Z0-9_-]+)\s+"((?:\\.|[^"\\])*)"(?:\s+\|\s+"((?:\\.|[^"\\])*)")?(?:\s+\[([^\]]+)\])?\s*\{$/
     );
     if (groupMatch) {
       const [, id, rawLabel, rawSubtitle, meta] = groupMatch;
@@ -187,7 +187,7 @@ export function parseXyzDsl(source: string): ParseResult {
 
     // Node declaration: id: vendor/slug "Label" | "Subtitle"
     const nodeMatch = raw.match(
-      /^([a-zA-Z0-9_-]+)\s*:\s*([a-zA-Z0-9_/-]+)(?:\s+"((?:\\.|[^"\\])+)")?(?:\s*\|\s+"((?:\\.|[^"\\])+)")?$/
+      /^([a-zA-Z0-9_-]+)\s*:\s*([a-zA-Z0-9_/-]+)(?:\s+"((?:\\.|[^"\\])*)")?(?:\s*\|\s+"((?:\\.|[^"\\])*)")?$/
     );
     if (nodeMatch) {
       const [, id, rawIcon, rawLabel, rawSubtitle] = nodeMatch;
@@ -204,7 +204,8 @@ export function parseXyzDsl(source: string): ParseResult {
       const node: DiagramNode = {
         id,
         icon: resolved.id,
-        label: rawLabel ? unescapeQuoted(rawLabel) : resolved.name,
+        // An explicit empty label ("") is kept: the inspector lets people clear a label.
+        label: rawLabel !== undefined ? unescapeQuoted(rawLabel) : resolved.name,
         subtitle: rawSubtitle ? unescapeQuoted(rawSubtitle) : undefined,
         groupId: groupStack[groupStack.length - 1],
       };
